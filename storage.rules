@@ -1,0 +1,62 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Global safety net: deny all reads and writes unless explicitly matched
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidSegment(val) {
+      return val is string &&
+        val.size() >= 1 &&
+        val.size() <= 128 &&
+        val.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidFileName(name) {
+      return name is string &&
+        name.size() >= 3 &&
+        name.size() <= 160 &&
+        name.matches('^[a-zA-Z0-9_.\\-]+\\.(webp|jpg|jpeg|png)$');
+    }
+
+    function isValidImageUpload() {
+      return request.resource != null &&
+        request.resource.size > 0 &&
+        request.resource.size <= 2 * 1024 * 1024 &&
+        request.resource.contentType != null &&
+        request.resource.contentType.matches('^image/(webp|jpeg|png)$');
+    }
+
+    // Store-specific image folders isolated by ownerUid and storeId
+    match /stores/{ownerUid}/{storeId}/{folder}/{fileName} {
+      allow get: if isValidSegment(ownerUid) &&
+        isValidSegment(storeId) &&
+        folder in ['logo', 'products'] &&
+        isValidFileName(fileName);
+
+      allow list: if isSignedIn() &&
+        request.auth.uid == ownerUid;
+
+      allow create, update: if isSignedIn() &&
+        request.auth.uid == ownerUid &&
+        isValidSegment(ownerUid) &&
+        isValidSegment(storeId) &&
+        folder in ['logo', 'products'] &&
+        isValidFileName(fileName) &&
+        isValidImageUpload();
+
+      allow delete: if isSignedIn() &&
+        request.auth.uid == ownerUid &&
+        isValidSegment(ownerUid) &&
+        isValidSegment(storeId) &&
+        folder in ['logo', 'products'] &&
+        isValidFileName(fileName);
+    }
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "name": "Tunza.shop",
+  "short_name": "Tunza.shop",
+  "description": "Minimalist online inventory storefronts and WhatsApp inquiries for independent businesses.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#111111"
+}

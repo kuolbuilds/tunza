@@ -1,0 +1,757 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidHandle(handle) {
+      return handle is string && handle.size() >= 3 && handle.size() <= 48 && handle.matches('^[a-z0-9-]+$');
+    }
+
+    function isValidDateId(dateId) {
+      return dateId is string && dateId.size() == 10 && dateId.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'kbd.btw1@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isStoreOwner(storeId) {
+      return isSignedIn() &&
+        get(/databases/$(database)/documents/stores/$(storeId)).data.ownerUid == request.auth.uid;
+    }
+
+    function isActiveStoreOwner(storeId) {
+      let storeData = get(/databases/$(database)/documents/stores/$(storeId)).data;
+      return isSignedIn() &&
+        storeData.ownerUid == request.auth.uid &&
+        (!('status' in storeData) || storeData.status != 'Suspended');
+    }
+
+    function isMemberDocActive(storeId) {
+      let memberPath = /databases/$(database)/documents/stores/$(storeId)/members/$(request.auth.uid);
+      return isSignedIn() &&
+        exists(memberPath) &&
+        get(memberPath).data.status == 'active';
+    }
+
+    function isActiveStoreMember(storeId) {
+      let storeData = get(/databases/$(database)/documents/stores/$(storeId)).data;
+      return isMemberDocActive(storeId) &&
+        (!('status' in storeData) || storeData.status != 'Suspended');
+    }
+
+    function extractSubMaxProducts(subData) {
+      return 'maxProductsLimit' in subData && subData.maxProductsLimit is int
+        ? subData.maxProductsLimit
+        : 10;
+    }
+
+    function storeMaxProducts(storeId) {
+      return exists(/databases/$(database)/documents/subscriptions/$(storeId))
+        ? extractSubMaxProducts(get(/databases/$(database)/documents/subscriptions/$(storeId)).data)
+        : 10;
+    }
+
+    function canCreateProductInStore(storeId, incomingOwnerUid) {
+      let storeData = get(/databases/$(database)/documents/stores/$(storeId)).data;
+      let isActive = !('status' in storeData) || storeData.status != 'Suspended';
+      let currentCount = ('productsCount' in storeData && storeData.productsCount is int)
+        ? storeData.productsCount
+        : 0;
+      return isActive &&
+        (
+          (incomingOwnerUid == request.auth.uid && storeData.ownerUid == request.auth.uid) ||
+          (incomingOwnerUid == storeData.ownerUid && isMemberDocActive(storeId))
+        ) &&
+        currentCount < storeMaxProducts(storeId);
+    }
+
+    function isValidHexColor(val) {
+      return val is string && val.size() == 7 && val.matches('^#[0-9a-fA-F]{6}$');
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUserProfile(data) {
+      return data.keys().hasAll([
+          'uid', 'name', 'email', 'hasStore', 'lowStockAlerts',
+          'weeklySummary', 'status', 'joinedAt', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'name', 'email', 'photoUrl', 'hasStore', 'storeId',
+          'storeName', 'lowStockAlerts', 'weeklySummary', 'status',
+          'suspendedUntilMs', 'suspensionDurationLabel', 'suspendedReason', 'suspendedAt',
+          'lastSeen', 'joinedAt', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 500)) &&
+        data.hasStore is bool &&
+        (!('storeId' in data) || (data.storeId is string && data.storeId.size() <= 128)) &&
+        (!('storeName' in data) || (data.storeName is string && data.storeName.size() <= 120)) &&
+        data.lowStockAlerts is bool &&
+        data.weeklySummary is bool &&
+        data.status in ['Active', 'Suspended'] &&
+        (!('suspendedUntilMs' in data) || (data.suspendedUntilMs is int && data.suspendedUntilMs >= 0)) &&
+        (!('suspensionDurationLabel' in data) || (data.suspensionDurationLabel is string && data.suspensionDurationLabel.size() <= 60)) &&
+        (!('suspendedReason' in data) || (data.suspendedReason is string && data.suspendedReason.size() <= 300)) &&
+        (!('suspendedAt' in data) || (data.suspendedAt is string && data.suspendedAt.size() <= 40)) &&
+        (!('lastSeen' in data) || (data.lastSeen is string && data.lastSeen.size() <= 40)) &&
+        data.joinedAt is string && data.joinedAt.size() <= 40 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp &&
+        data.updatedAt == request.time;
+    }
+
+    function isValidHandleDoc(data, handle) {
+      return data.keys().hasAll(['handle', 'storeId', 'ownerUid', 'createdAt']) &&
+        data.keys().hasOnly(['handle', 'storeId', 'ownerUid', 'createdAt']) &&
+        data.handle == handle &&
+        isValidHandle(data.handle) &&
+        isValidId(data.storeId) &&
+        isValidId(data.ownerUid) &&
+        data.ownerUid == request.auth.uid &&
+        data.createdAt == request.time;
+    }
+
+    function isValidStore(data, storeId) {
+      return data.keys().hasAll([
+          'id', 'ownerUid', 'name', 'handle', 'logoText', 'whatsapp',
+          'location', 'currency', 'published', 'status', 'template',
+          'visitorsCount', 'productsCount', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'ownerUid', 'ownerName', 'name', 'handle', 'logoText',
+          'logoUrl', 'businessCategory', 'description', 'whatsapp', 'phone',
+          'email', 'country', 'location', 'currency', 'published', 'status',
+          'suspendedUntilMs', 'suspensionDurationLabel', 'suspendedReason', 'suspendedAt',
+          'template', 'seoTitle', 'seoDescription', 'showWhatsappPublicly',
+          'allowCustomerReports', 'customCategories', 'customDomain', 'customDomainStatus',
+          'accentColor', 'backgroundColor', 'textColor', 'fontFamily', 'visitorsCount',
+          'productsCount', 'createdDate', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id == storeId &&
+        isValidId(data.ownerUid) &&
+        (!('ownerName' in data) || (data.ownerName is string && data.ownerName.size() <= 100)) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        isValidHandle(data.handle) &&
+        data.logoText is string && data.logoText.size() >= 1 && data.logoText.size() <= 4 &&
+        (!('logoUrl' in data) || (data.logoUrl is string && data.logoUrl.size() <= 400000)) &&
+        (!('businessCategory' in data) || (data.businessCategory is string && data.businessCategory.size() <= 80)) &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 600)) &&
+        data.whatsapp is string && data.whatsapp.size() <= 32 &&
+        (!('phone' in data) || (data.phone is string && data.phone.size() <= 32)) &&
+        (!('email' in data) || (data.email is string && data.email.size() <= 160)) &&
+        (!('country' in data) || (data.country is string && data.country.size() <= 80)) &&
+        data.location is string && data.location.size() >= 1 && data.location.size() <= 160 &&
+        data.currency in ['UGX', 'KES', 'TZS', 'RWF', 'SSP', 'USD'] &&
+        data.published is bool &&
+        data.status in ['Active', 'Pending', 'Suspended'] &&
+        (!('suspendedUntilMs' in data) || (data.suspendedUntilMs is int && data.suspendedUntilMs >= 0)) &&
+        (!('suspensionDurationLabel' in data) || (data.suspensionDurationLabel is string && data.suspensionDurationLabel.size() <= 60)) &&
+        (!('suspendedReason' in data) || (data.suspendedReason is string && data.suspendedReason.size() <= 300)) &&
+        (!('suspendedAt' in data) || (data.suspendedAt is string && data.suspendedAt.size() <= 40)) &&
+        data.template in ['minimal', 'modern', 'boutique', 'market'] &&
+        (!('seoTitle' in data) || (data.seoTitle is string && data.seoTitle.size() <= 160)) &&
+        (!('seoDescription' in data) || (data.seoDescription is string && data.seoDescription.size() <= 320)) &&
+        (!('showWhatsappPublicly' in data) || data.showWhatsappPublicly is bool) &&
+        (!('allowCustomerReports' in data) || data.allowCustomerReports is bool) &&
+        (!('customCategories' in data) || (
+          data.customCategories is list &&
+          data.customCategories.size() <= 30 &&
+          (data.customCategories.size() == 0 || (data.customCategories[0] is string && data.customCategories[0].size() <= 40))
+        )) &&
+        (!('customDomain' in data) || (data.customDomain is string && data.customDomain.size() <= 120)) &&
+        (!('customDomainStatus' in data) || data.customDomainStatus in ['none', 'pending_verification', 'verified']) &&
+        (!('accentColor' in data) || isValidHexColor(data.accentColor)) &&
+        (!('backgroundColor' in data) || isValidHexColor(data.backgroundColor)) &&
+        (!('textColor' in data) || isValidHexColor(data.textColor)) &&
+        (!('fontFamily' in data) || data.fontFamily in ['sans', 'serif', 'mono']) &&
+        data.visitorsCount is int && data.visitorsCount >= 0 &&
+        data.productsCount is int && data.productsCount >= 0 &&
+        (!('createdDate' in data) || (data.createdDate is string && data.createdDate.size() <= 20)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp &&
+        data.updatedAt == request.time;
+    }
+
+    function isCleanPublicStore(data) {
+      return !('ownerName' in data) &&
+        !('phone' in data) &&
+        !('email' in data) &&
+        !('suspendedReason' in data) &&
+        !('suspendedAt' in data) &&
+        ((!('showWhatsappPublicly' in data) || data.showWhatsappPublicly == true)
+          ? data.whatsapp.size() >= 5
+          : data.whatsapp == '');
+    }
+
+    function isValidStorePrivateInfo(data, storeId) {
+      return data.keys().hasAll(['storeId', 'ownerUid', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'storeId', 'ownerUid', 'ownerName', 'whatsapp', 'phone', 'email',
+          'suspendedReason', 'suspendedAt', 'createdAt', 'updatedAt'
+        ]) &&
+        data.storeId == storeId &&
+        isValidId(data.ownerUid) &&
+        (!('ownerName' in data) || (data.ownerName is string && data.ownerName.size() <= 100)) &&
+        (!('whatsapp' in data) || (data.whatsapp is string && data.whatsapp.size() <= 32)) &&
+        (!('phone' in data) || (data.phone is string && data.phone.size() <= 32)) &&
+        (!('email' in data) || (data.email is string && data.email.size() <= 160)) &&
+        (!('suspendedReason' in data) || (data.suspendedReason is string && data.suspendedReason.size() <= 300)) &&
+        (!('suspendedAt' in data) || (data.suspendedAt is string && data.suspendedAt.size() <= 40)) &&
+        (!('createdAt' in data) || data.createdAt is timestamp) &&
+        data.updatedAt is timestamp &&
+        data.updatedAt == request.time;
+    }
+
+    function isValidProduct(data, storeId, productId) {
+      return data.keys().hasAll([
+          'id', 'storeId', 'ownerUid', 'storePublished', 'name', 'category',
+          'price', 'stock', 'views', 'featured', 'variants', 'createdDate',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'storeId', 'ownerUid', 'storePublished', 'name', 'category',
+          'price', 'promoPrice', 'promoBadge', 'stock', 'views', 'featured',
+          'image', 'description', 'variants', 'createdDate', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id == productId &&
+        data.storeId == storeId &&
+        isValidId(data.ownerUid) &&
+        data.storePublished is bool &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 140 &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 60 &&
+        data.price is number && data.price > 0 && data.price <= 1000000000 &&
+        (!('promoPrice' in data) || (data.promoPrice is number && data.promoPrice >= 0 && data.promoPrice <= 1000000000)) &&
+        (!('promoBadge' in data) || (data.promoBadge is string && data.promoBadge.size() <= 32)) &&
+        data.stock is int && data.stock >= 0 && data.stock <= 1000000 &&
+        data.views is int && data.views >= 0 &&
+        data.featured is bool &&
+        (!('image' in data) || (data.image is string && data.image.size() <= 500000)) &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 1200)) &&
+        data.variants is list && data.variants.size() >= 1 && data.variants.size() <= 20 &&
+        data.variants[0] is string && data.variants[0].size() <= 60 &&
+        data.createdDate is string && data.createdDate.size() <= 20 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp &&
+        data.updatedAt == request.time;
+    }
+
+    function isValidNotification(data, storeId, notifId) {
+      return data.keys().hasAll([
+          'id', 'storeId', 'ownerUid', 'recipientEmail', 'subject', 'body', 'type', 'status', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'storeId', 'ownerUid', 'recipientEmail', 'subject', 'body', 'type', 'status', 'createdAt'
+        ]) &&
+        data.id == notifId &&
+        data.storeId == storeId &&
+        isValidId(data.ownerUid) &&
+        data.recipientEmail is string && data.recipientEmail.size() >= 3 && data.recipientEmail.size() <= 160 &&
+        data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 160 &&
+        data.body is string && data.body.size() >= 1 && data.body.size() <= 1000 &&
+        data.type in ['low_stock', 'report_alert', 'report_response', 'test', 'billing'] &&
+        data.status in ['Sent', 'Logged'] &&
+        data.createdAt == request.time;
+    }
+
+    function isValidReport(data, reportId) {
+      return data.keys().hasAll([
+          'id', 'storeName', 'reason', 'details', 'submittedBy', 'date', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'storeId', 'storeName', 'reason', 'details', 'submittedBy',
+          'reporterUid', 'reporterEmail', 'adminResponse', 'respondedAt',
+          'date', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id == reportId &&
+        (!('storeId' in data) || (data.storeId is string && data.storeId.size() <= 128)) &&
+        data.storeName is string && data.storeName.size() >= 1 && data.storeName.size() <= 120 &&
+        data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 120 &&
+        data.details is string && data.details.size() >= 1 && data.details.size() <= 1500 &&
+        data.submittedBy is string && data.submittedBy.size() >= 1 && data.submittedBy.size() <= 120 &&
+        (!('reporterUid' in data) || (data.reporterUid is string && data.reporterUid.size() <= 128)) &&
+        (!('reporterEmail' in data) || (data.reporterEmail is string && data.reporterEmail.size() <= 160)) &&
+        (!('adminResponse' in data) || (data.adminResponse is string && data.adminResponse.size() <= 1500)) &&
+        (!('respondedAt' in data) || (data.respondedAt is string && data.respondedAt.size() <= 40)) &&
+        data.date is string && data.date.size() <= 20 &&
+        data.status in ['Open', 'Resolved', 'Dismissed'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp &&
+        data.updatedAt == request.time;
+    }
+
+    // --- Collection Rules ---
+
+    // Admin registry (read-only by self)
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list, write: if false;
+    }
+
+    // Connection probe doc
+    match /test/connection {
+      allow get: if true;
+      allow list, write: if false;
+    }
+
+    // Users (PII strict owner/admin isolation)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isValidId(userId) &&
+        isSignedIn() &&
+        isOwner(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == userId &&
+        incoming().email == request.auth.token.email &&
+        incoming().status == 'Active' &&
+        incoming().createdAt == request.time;
+
+      allow update: if isValidId(userId) &&
+        isSignedIn() &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'status', 'suspendedUntilMs', 'suspensionDurationLabel', 'suspendedReason', 'suspendedAt', 'updatedAt'
+          ])) ||
+          (isOwner(userId) &&
+            existing().status == 'Suspended' &&
+            'suspendedUntilMs' in existing() &&
+            existing().suspendedUntilMs is int &&
+            existing().suspendedUntilMs > 0 &&
+            request.time.toMillis() >= existing().suspendedUntilMs &&
+            incoming().status == 'Active' &&
+            incoming().suspendedUntilMs == 0 &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'suspendedUntilMs', 'suspensionDurationLabel', 'suspendedReason', 'suspendedAt', 'updatedAt'
+            ])
+          ) ||
+          (isOwner(userId) &&
+            incoming().status == existing().status &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'photoUrl', 'hasStore', 'storeId', 'storeName',
+              'lowStockAlerts', 'weeklySummary', 'lastSeen', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    // Public Store Handles (O(1) get only; atomic binding to storeId + ownerUid)
+    match /handles/{handle} {
+      allow get: if isValidHandle(handle);
+      allow list: if false;
+
+      allow create: if isValidHandle(handle) &&
+        isSignedIn() &&
+        isValidHandleDoc(incoming(), handle) &&
+        getAfter(/databases/$(database)/documents/stores/$(incoming().storeId)).data.ownerUid == request.auth.uid &&
+        getAfter(/databases/$(database)/documents/stores/$(incoming().storeId)).data.handle == handle;
+
+      allow update: if false;
+
+      allow delete: if isValidHandle(handle) &&
+        isSignedIn() &&
+        existing().ownerUid == request.auth.uid && (
+          !exists(/databases/$(database)/documents/stores/$(existing().storeId)) ||
+          getAfter(/databases/$(database)/documents/stores/$(existing().storeId)).data.handle != handle
+        );
+    }
+
+    // Stores (Public storefront metadata; PII stored in /stores/{storeId}/private/info)
+    match /stores/{storeId} {
+      allow get: if isValidId(storeId) && (
+        (existing().published == true && existing().status in ['Active', 'Suspended']) ||
+        (isSignedIn() && existing().ownerUid == request.auth.uid) ||
+        isAdmin()
+      );
+
+      allow list: if isAdmin() || (isSignedIn() && existing().ownerUid == request.auth.uid);
+
+      allow create: if isValidId(storeId) &&
+        isSignedIn() &&
+        isValidStore(incoming(), storeId) &&
+        isCleanPublicStore(incoming()) &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().status == 'Active' &&
+        incoming().visitorsCount == 0 &&
+        incoming().productsCount == 0 &&
+        incoming().createdAt == request.time &&
+        getAfter(/databases/$(database)/documents/handles/$(incoming().handle)).data.handle == incoming().handle &&
+        getAfter(/databases/$(database)/documents/handles/$(incoming().handle)).data.storeId == storeId &&
+        getAfter(/databases/$(database)/documents/handles/$(incoming().handle)).data.ownerUid == request.auth.uid &&
+        getAfter(/databases/$(database)/documents/stores/$(storeId)/private/info).data.storeId == storeId &&
+        getAfter(/databases/$(database)/documents/stores/$(storeId)/private/info).data.ownerUid == request.auth.uid;
+
+      allow update: if isValidId(storeId) && (
+        // Action 1: Admin moderation toggle (with optional timed suspension metadata; can scrub legacy public PII)
+        (isAdmin() &&
+          isValidStore(incoming(), storeId) &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().createdAt == existing().createdAt &&
+          !('suspendedReason' in incoming()) &&
+          !('suspendedAt' in incoming()) &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'status', 'suspendedUntilMs', 'suspensionDurationLabel', 'suspendedReason', 'suspendedAt', 'updatedAt'
+          ])
+        ) ||
+        // Action 1b: Owner auto-restores store once a timed suspension has expired
+        (isSignedIn() &&
+          existing().ownerUid == request.auth.uid &&
+          isValidStore(incoming(), storeId) &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().createdAt == existing().createdAt &&
+          !('suspendedReason' in incoming()) &&
+          !('suspendedAt' in incoming()) &&
+          existing().status == 'Suspended' &&
+          'suspendedUntilMs' in existing() &&
+          existing().suspendedUntilMs is int &&
+          existing().suspendedUntilMs > 0 &&
+          request.time.toMillis() >= existing().suspendedUntilMs &&
+          incoming().status == 'Active' &&
+          incoming().suspendedUntilMs == 0 &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'status', 'suspendedUntilMs', 'suspensionDurationLabel', 'suspendedReason', 'suspendedAt', 'updatedAt'
+          ])
+        ) ||
+        // Action 2: Active owner updates public store profile, appearance, handle, or migrates legacy PII
+        (isSignedIn() &&
+          existing().ownerUid == request.auth.uid &&
+          (!('status' in existing()) || existing().status != 'Suspended') &&
+          isValidStore(incoming(), storeId) &&
+          isCleanPublicStore(incoming()) &&
+          incoming().ownerUid == existing().ownerUid &&
+          (!('status' in existing()) || incoming().status == existing().status) &&
+          (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt) &&
+          (('productsCount' in existing() && existing().productsCount is int && incoming().productsCount <= existing().productsCount) ||
+            incoming().productsCount <= storeMaxProducts(storeId)) &&
+          (incoming().handle == existing().handle || (
+            getAfter(/databases/$(database)/documents/handles/$(incoming().handle)).data.handle == incoming().handle &&
+            getAfter(/databases/$(database)/documents/handles/$(incoming().handle)).data.storeId == storeId &&
+            getAfter(/databases/$(database)/documents/handles/$(incoming().handle)).data.ownerUid == request.auth.uid &&
+            !existsAfter(/databases/$(database)/documents/handles/$(existing().handle))
+          )) &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'handle', 'logoText', 'logoUrl', 'businessCategory',
+            'description', 'whatsapp', 'country', 'location',
+            'currency', 'published', 'template', 'seoTitle', 'seoDescription',
+            'showWhatsappPublicly', 'allowCustomerReports', 'customCategories',
+            'customDomain', 'customDomainStatus',
+            'accentColor', 'backgroundColor', 'textColor', 'fontFamily',
+            'productsCount', 'updatedAt',
+            'ownerName', 'phone', 'email', 'suspendedReason', 'suspendedAt'
+          ])
+        ) ||
+        // Action 2b: Active owner updates product counters/categories during product writes (enforces plan maxProductsLimit)
+        (isSignedIn() &&
+          (existing().ownerUid == request.auth.uid || isMemberDocActive(storeId)) &&
+          (!('status' in existing()) || existing().status != 'Suspended') &&
+          incoming().ownerUid == existing().ownerUid &&
+          (!('status' in existing()) || incoming().status == existing().status) &&
+          (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt) &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'customCategories', 'productsCount', 'updatedAt'
+          ]) &&
+          (!('customCategories' in incoming().diff(existing()).affectedKeys()) || (
+            incoming().customCategories is list &&
+            incoming().customCategories.size() <= 30 &&
+            (incoming().customCategories.size() == 0 ||
+              (incoming().customCategories[0] is string && incoming().customCategories[0].size() <= 40))
+          )) &&
+          (!('productsCount' in incoming().diff(existing()).affectedKeys()) || (
+            incoming().productsCount is int &&
+            incoming().productsCount >= 0 &&
+            (('productsCount' in existing() && existing().productsCount is int && incoming().productsCount <= existing().productsCount) ||
+              incoming().productsCount <= storeMaxProducts(storeId))
+          ))
+        )
+      );
+
+      allow delete: if false;
+
+      // Restricted Merchant Private Info (Owner & Admin ONLY)
+      match /private/{docId} {
+        allow get: if isValidId(storeId) && docId == 'info' && (
+          isStoreOwner(storeId) ||
+          isAdmin()
+        );
+
+        allow list: if isAdmin() || (
+          isSignedIn() && existing().ownerUid == request.auth.uid
+        );
+
+        allow create: if isValidId(storeId) && docId == 'info' && (
+          (isSignedIn() &&
+            isValidStorePrivateInfo(incoming(), storeId) &&
+            incoming().ownerUid == request.auth.uid &&
+            getAfter(/databases/$(database)/documents/stores/$(storeId)).data.ownerUid == request.auth.uid
+          ) ||
+          (isAdmin() && isValidStorePrivateInfo(incoming(), storeId))
+        );
+
+        allow update: if isValidId(storeId) && docId == 'info' && (
+          (isSignedIn() &&
+            isActiveStoreOwner(storeId) &&
+            isValidStorePrivateInfo(incoming(), storeId) &&
+            incoming().ownerUid == existing().ownerUid &&
+            incoming().storeId == existing().storeId &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'ownerName', 'whatsapp', 'phone', 'email', 'updatedAt'
+            ])
+          ) ||
+          (isSignedIn() &&
+            isStoreOwner(storeId) &&
+            isValidStorePrivateInfo(incoming(), storeId) &&
+            incoming().ownerUid == existing().ownerUid &&
+            incoming().storeId == existing().storeId &&
+            getAfter(/databases/$(database)/documents/stores/$(storeId)).data.status == 'Active' &&
+            incoming().suspendedReason == '' &&
+            incoming().suspendedAt == '' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'suspendedReason', 'suspendedAt', 'updatedAt'
+            ])
+          ) ||
+          (isAdmin() &&
+            isValidStorePrivateInfo(incoming(), storeId) &&
+            incoming().ownerUid == existing().ownerUid &&
+            incoming().storeId == existing().storeId &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'suspendedReason', 'suspendedAt', 'updatedAt'
+            ])
+          )
+        );
+
+        allow delete: if false;
+      }
+
+      // Store Staff Members Subcollection (Business plan; managed via billingManageStaff Cloud Function)
+      match /members/{memberUid} {
+        allow get: if isValidId(storeId) && isValidId(memberUid) && (
+          isOwner(memberUid) ||
+          isStoreOwner(storeId) ||
+          isAdmin()
+        );
+
+        allow list: if isAdmin() || (
+          isSignedIn() && (
+            existing().ownerUid == request.auth.uid ||
+            existing().uid == request.auth.uid
+          )
+        );
+
+        allow create, update, delete: if false;
+      }
+
+      // Products Subcollection (Master Gate + Server Subscription Product Quota Enforcement)
+      match /products/{productId} {
+        allow get: if isValidId(storeId) && isValidId(productId) && (
+          (existing().storePublished == true &&
+            get(/databases/$(database)/documents/stores/$(storeId)).data.status == 'Active') ||
+          (isSignedIn() && existing().ownerUid == request.auth.uid) ||
+          isActiveStoreMember(storeId) ||
+          isAdmin()
+        );
+
+        allow list: if (existing().storePublished == true &&
+            get(/databases/$(database)/documents/stores/$(storeId)).data.status == 'Active') ||
+          (isSignedIn() && existing().ownerUid == request.auth.uid) ||
+          isAdmin();
+
+        allow create: if isValidId(storeId) && isValidId(productId) &&
+          isSignedIn() &&
+          isValidProduct(incoming(), storeId, productId) &&
+          incoming().views == 0 &&
+          incoming().createdAt == request.time &&
+          canCreateProductInStore(storeId, incoming().ownerUid);
+
+        allow update: if isValidId(storeId) && isValidId(productId) &&
+          isSignedIn() &&
+          isValidProduct(incoming(), storeId, productId) &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().storeId == existing().storeId &&
+          incoming().createdAt == existing().createdAt &&
+          (isActiveStoreOwner(storeId) || isActiveStoreMember(storeId)) &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'category', 'price', 'promoPrice', 'promoBadge',
+            'stock', 'featured', 'image', 'description', 'variants',
+            'storePublished', 'updatedAt'
+          ]);
+
+        allow delete: if isValidId(storeId) && isValidId(productId) &&
+          isSignedIn() &&
+          (isActiveStoreOwner(storeId) || isActiveStoreMember(storeId));
+      }
+
+      // Daily Stats Subcollection (Owner & Admin analytics read-only; server-side writes via Cloud Function)
+      match /dailyStats/{dateId} {
+        allow get: if isValidId(storeId) && isValidDateId(dateId) &&
+          (isStoreOwner(storeId) || isAdmin());
+
+        allow list: if isAdmin() || (isSignedIn() && existing().ownerUid == request.auth.uid);
+
+        allow create, update, delete: if false;
+      }
+
+      // Analytics Session Deduplication Ledger (Server-side Cloud Function only)
+      match /analyticsSessions/{sessionId} {
+        allow read, write: if false;
+      }
+
+      // Store Notifications Subcollection
+      match /notifications/{notifId} {
+        allow get: if isValidId(storeId) && isValidId(notifId) &&
+          (isStoreOwner(storeId) || isAdmin());
+
+        allow list: if isAdmin() || (isSignedIn() && existing().ownerUid == request.auth.uid);
+
+        allow create: if isValidId(storeId) && isValidId(notifId) &&
+          isSignedIn() &&
+          isValidNotification(incoming(), storeId, notifId) &&
+          (isAdmin() || (incoming().ownerUid == request.auth.uid && isActiveStoreOwner(storeId)));
+
+        allow update, delete: if false;
+      }
+    }
+
+    // Safety & Support Reports
+    match /reports/{reportId} {
+      allow get: if isValidId(reportId) && (
+        isAdmin() ||
+        (isSignedIn() && existing().reporterUid == request.auth.uid)
+      );
+
+      allow list: if isAdmin() || (isSignedIn() && existing().reporterUid == request.auth.uid);
+
+      allow create: if isValidId(reportId) &&
+        isSignedIn() &&
+        isValidReport(incoming(), reportId) &&
+        incoming().reporterUid == request.auth.uid &&
+        incoming().status == 'Open' &&
+        incoming().createdAt == request.time;
+
+      allow update: if isValidId(reportId) &&
+        isAdmin() &&
+        isValidReport(incoming(), reportId) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'adminResponse', 'respondedAt', 'updatedAt'
+        ]);
+
+      allow delete: if false;
+    }
+
+    // --- Billing, Subscription & Entitlement Collections ---
+
+    // Admin-configurable subscription plans (public read, server write-only)
+    match /plans/{planId} {
+      allow get: if isValidId(planId);
+      allow list: if true;
+      allow create, update, delete: if false;
+    }
+
+    // One-time 7-day trial eligibility lock (owner/admin read, server write-only)
+    match /trialEligibility/{ownerUid} {
+      allow get: if isValidId(ownerUid) && (isOwner(ownerUid) || isAdmin());
+      allow list: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    // Authoritative store subscriptions (owner/admin read, server write-only)
+    match /subscriptions/{storeId} {
+      allow get: if isValidId(storeId) && (isStoreOwner(storeId) || isAdmin());
+      allow list: if isAdmin() || (isSignedIn() && existing().ownerUid == request.auth.uid);
+      allow create, update, delete: if false;
+    }
+
+    // Owner billing preferences & non-sensitive card metadata (owner/admin read, server write-only)
+    match /billingCustomers/{ownerUid} {
+      allow get: if isValidId(ownerUid) && (isOwner(ownerUid) || isAdmin());
+      allow list: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    // Immutable payment ledger (owner/admin read, server write-only)
+    match /payments/{txRef} {
+      allow get: if isValidId(txRef) && (
+        isAdmin() ||
+        (isSignedIn() && existing().ownerUid == request.auth.uid)
+      );
+      allow list: if isAdmin() || (isSignedIn() && existing().ownerUid == request.auth.uid);
+      allow create, update, delete: if false;
+    }
+
+    // Immutable subscription invoices/receipts (owner/admin read, server write-only)
+    match /invoices/{invoiceId} {
+      allow get: if isValidId(invoiceId) && (
+        isAdmin() ||
+        (isSignedIn() && existing().ownerUid == request.auth.uid)
+      );
+      allow list: if isAdmin() || (isSignedIn() && existing().ownerUid == request.auth.uid);
+      allow create, update, delete: if false;
+    }
+
+    // Idempotent webhook & billing event log (admin read, server write-only)
+    match /paymentEvents/{eventId} {
+      allow get: if isValidId(eventId) && isAdmin();
+      allow list: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    // Immutable admin manual billing audit trail (admin read, server write-only)
+    match /billingAuditLogs/{logId} {
+      allow get: if isValidId(logId) && isAdmin();
+      allow list: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    // Server-only email deduplication & rate-limit buckets
+    match /emailEvents/{emailId} {
+      allow read, write: if false;
+    }
+
+    match /rateLimits/{bucketId} {
+      allow read, write: if false;
+    }
+  }
+}
