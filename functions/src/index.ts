@@ -191,3 +191,6 @@ export {
   billingLifecycleCron,
 } from './billing/endpoints.js';
 
+export { verifyStoreCustomDomain } from './domains.js';
+
+

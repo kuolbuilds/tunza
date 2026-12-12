@@ -1,4 +1,4 @@
-export type PlanId = 'free' | 'starter' | 'growth' | 'business';
+export type PlanId = 'free' | 'pro';
 export type BillingInterval = 'monthly' | 'yearly';
 export type SubscriptionStatus =
   | 'trialing'
@@ -58,12 +58,14 @@ export interface BillingPlan extends PlanEntitlements {
 export interface CountryBillingConfig {
   code: CountryCode;
   name: string;
-  defaultCurrency: CurrencyCode;
-  supportedCurrencies: CurrencyCode[];
+  defaultCurrency: BillingCurrencyCodeCompat;
+  supportedCurrencies: BillingCurrencyCodeCompat[];
   supportedMethods: PaymentMethodId[];
   checkoutEnabled: boolean;
   note?: string;
 }
+
+type BillingCurrencyCodeCompat = CurrencyCode;
 
 export interface StoreSubscriptionRecord {
   storeId: string;
@@ -105,17 +107,28 @@ export interface BillingPaymentRecord {
   currency: CurrencyCode;
   amount: number;
   paymentMethod: PaymentMethodId;
+  phoneNumber?: string;
+  idempotencyKey?: string;
   autoRenewRequested: boolean;
-  status: 'pending' | 'successful' | 'failed' | 'refunded' | 'partially_refunded';
+  status:
+    | 'pending'
+    | 'successful'
+    | 'failed'
+    | 'cancelled'
+    | 'expired'
+    | 'refunded'
+    | 'partially_refunded';
   provider: 'flutterwave';
   flutterwaveTxId?: string;
   flwRef?: string;
   flutterwaveSubscriptionId?: string;
   checkoutUrl?: string;
   failureReason?: string;
+  expiresAtMs?: number;
   refundedAmount?: number;
   refundReason?: string;
   verifiedAtMs?: number;
+  createdAtMs?: number;
   createdAt?: unknown;
   updatedAt?: unknown;
 }

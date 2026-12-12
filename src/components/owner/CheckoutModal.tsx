@@ -22,6 +22,7 @@ import {
   COUNTRY_CATALOG,
   PAYMENT_METHOD_META,
   formatBillingMoney,
+  formatProductLimit,
   getSupportedPaymentMethods,
   normalizeBillingCountry,
   resolvePlanPrice,
@@ -98,7 +99,7 @@ export function CheckoutModal({
   const supportedMethods = getSupportedPaymentMethods(country, currency);
   const selectedPlan =
     plansList.find((p) => p.id === planId) ||
-    plansList.find((p) => p.id === 'growth') ||
+    plansList.find((p) => p.id === 'pro') ||
     plansList[0];
 
   const amount = resolvePlanPrice(selectedPlan, country, currency, interval);
@@ -255,7 +256,7 @@ export function CheckoutModal({
                     >
                       {paidPlans.map((p) => (
                         <option key={p.id} value={p.id}>
-                          {p.name} ({p.maxProducts.toLocaleString()} products)
+                          {p.name} ({formatProductLimit(p.maxProducts)} products)
                         </option>
                       ))}
                     </select>

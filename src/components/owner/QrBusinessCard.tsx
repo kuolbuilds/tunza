@@ -165,7 +165,9 @@ async function renderStoreCardPngBlob(
   });
 }
 
-export function QrBusinessCard({ store }: QrBusinessCardProps) {
+export function QrBusinessCard({
+  store,
+}: QrBusinessCardProps) {
   const [shareTab, setShareTab] = useState<'link' | 'card'>('link');
   const [copiedLink, setCopiedLink] = useState(false);
   const [sharedNotice, setSharedNotice] = useState('');

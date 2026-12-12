@@ -78,8 +78,14 @@ export interface StoreProfile {
   phone: string;
   email: string;
   country: string;
+  city?: string;
+  address?: string;
   location: string;
   currency: string;
+  operatingHours?: string;
+  socialFacebook?: string;
+  socialInstagram?: string;
+  socialTiktok?: string;
   published: boolean;
   status?: 'Active' | 'Pending' | 'Suspended';
   suspendedUntilMs?: number;
@@ -94,6 +100,9 @@ export interface StoreProfile {
   customCategories?: string[];
   customDomain?: string;
   customDomainStatus?: 'none' | 'pending_verification' | 'verified';
+  customDomainVerificationToken?: string;
+  customDomainLastCheckedAtMs?: number;
+  customDomainVerificationError?: string;
   accentColor?: string;
   backgroundColor?: string;
   textColor?: string;
@@ -225,7 +234,7 @@ export interface StoreNotificationRecord {
   createdAt: string;
 }
 
-export type PlanId = 'free' | 'starter' | 'growth' | 'business';
+export type PlanId = 'free' | 'pro';
 export type BillingInterval = 'monthly' | 'yearly';
 export type SubscriptionStatus =
   | 'trialing'
@@ -328,16 +337,27 @@ export interface BillingPaymentRecord {
   currency: BillingCurrencyCode;
   amount: number;
   paymentMethod: PaymentMethodId;
+  phoneNumber?: string;
+  idempotencyKey?: string;
   autoRenewRequested: boolean;
-  status: 'pending' | 'successful' | 'failed' | 'refunded' | 'partially_refunded';
+  status:
+    | 'pending'
+    | 'successful'
+    | 'failed'
+    | 'cancelled'
+    | 'expired'
+    | 'refunded'
+    | 'partially_refunded';
   provider: 'flutterwave';
   flutterwaveTxId?: string;
   flwRef?: string;
   checkoutUrl?: string;
   failureReason?: string;
+  expiresAtMs?: number;
   refundedAmount?: number;
   refundReason?: string;
   verifiedAtMs?: number;
+  createdAtMs?: number;
   createdAtIso?: string;
 }
 

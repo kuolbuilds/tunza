@@ -22,16 +22,21 @@ import {
   ArrowLeft,
   ShieldAlert,
   Clock,
-  CreditCard,
+  Download,
 } from 'lucide-react';
 import { auth, googleAuthProvider } from '../../lib/firebase';
 import {
+  fetchAdminStoreBackupData,
   fetchAdminStoreInventory,
   subscribeToAdminOverview,
   updateAdminReport,
   updateAdminStoreSuspension,
   updateAdminUserSuspension,
 } from '../../lib/tunzaFirestore';
+import {
+  collectLegacyBase64Images,
+  createLegacyImageBackupJson,
+} from '../../lib/tunzaStorage';
 import {
   AdminReport,
   AdminStore,
@@ -45,9 +50,8 @@ import {
   formatRemainingSuspensionTime,
   isEffectivelySuspended,
 } from '../../utils/suspension';
-import { AdminBillingSection } from './AdminBillingSection';
 
-type AdminTab = 'overview' | 'stores' | 'users' | 'billing' | 'reports';
+type AdminTab = 'overview' | 'stores' | 'users' | 'reports';
 
 type AdminDetailSelection =
   | { type: 'store'; id: string }
@@ -64,7 +68,6 @@ const ADMIN_NAV: { id: AdminTab; label: string; icon: typeof LayoutGrid }[] = [
   { id: 'overview', label: 'Overview', icon: LayoutGrid },
   { id: 'stores', label: 'Stores', icon: Store },
   { id: 'users', label: 'Users', icon: Users },
-  { id: 'billing', label: 'Billing', icon: CreditCard },
   { id: 'reports', label: 'Reports', icon: Flag },
 ];
 
@@ -101,6 +104,8 @@ export function AdminDashboard({ currentUser, onExit }: AdminDashboardProps) {
   const [detail, setDetail] = useState<AdminDetailSelection>(null);
   const [storeInventory, setStoreInventory] = useState<AdminStoreProductSummary[]>([]);
   const [loadingInventory, setLoadingInventory] = useState(false);
+  const [exportingBackup, setExportingBackup] = useState(false);
+  const [backupFeedback, setBackupFeedback] = useState('');
   const [replyMessage, setReplyMessage] = useState('');
   const [updatingReport, setUpdatingReport] = useState(false);
   const [reportUpdateFeedback, setReportUpdateFeedback] = useState('');
@@ -134,6 +139,7 @@ export function AdminDashboard({ currentUser, onExit }: AdminDashboardProps) {
   }, [selectedReport?.id, selectedReport?.adminResponse]);
 
   useEffect(() => {
+    setBackupFeedback('');
     if (detail?.type !== 'store') {
       setStoreInventory([]);
       return;
@@ -216,6 +222,36 @@ export function AdminDashboard({ currentUser, onExit }: AdminDashboardProps) {
       }
     } finally {
       setAuthSubmitting(false);
+    }
+  };
+
+  const handleExportStoreBackup = async (storeSummary: AdminStore) => {
+    setExportingBackup(true);
+    setBackupFeedback('');
+    try {
+      const { store, products } = await fetchAdminStoreBackupData(storeSummary.id);
+      const legacyItems = collectLegacyBase64Images(store, products);
+      const json = createLegacyImageBackupJson(store, products);
+      const blob = new Blob([json], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `${store.handle || store.id}-legacy-images-backup.json`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+      setBackupFeedback(
+        legacyItems.length > 0
+          ? `Exported ${legacyItems.length} legacy embedded image${legacyItems.length === 1 ? '' : 's'}.`
+          : 'Exported store image backup JSON (0 legacy inline images found).'
+      );
+    } catch (err) {
+      setBackupFeedback(
+        err instanceof Error ? err.message : 'Could not export store backup.'
+      );
+    } finally {
+      setExportingBackup(false);
     }
   };
 
@@ -1299,8 +1335,6 @@ export function AdminDashboard({ currentUser, onExit }: AdminDashboardProps) {
                 </div>
               )}
 
-              {/* BILLING */}
-              {activeTab === 'billing' && <AdminBillingSection stores={stores} />}
               </motion.div>
             </AnimatePresence>
           )}
@@ -1312,7 +1346,7 @@ export function AdminDashboard({ currentUser, onExit }: AdminDashboardProps) {
         aria-label="Mobile admin navigation"
         className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 dark:bg-[#111111]/95 backdrop-blur border-t border-[#E5E5E5]/80 dark:border-[#262626] pb-safe"
       >
-        <div className="grid grid-cols-5 h-14">
+        <div className="grid grid-cols-4 h-14">
           {ADMIN_NAV.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
@@ -1482,9 +1516,6 @@ export function AdminDashboard({ currentUser, onExit }: AdminDashboardProps) {
                           >
                             <div className="min-w-0">
                               <p className="text-sm font-medium truncate">{item.name}</p>
-                              <p className="text-xs text-[#737373]">
-                                {item.category} · {item.stock} in stock
-                              </p>
                             </div>
                             <div className="text-right shrink-0">
                               <p className="text-xs font-mono tabular-nums font-medium">
@@ -1498,6 +1529,35 @@ export function AdminDashboard({ currentUser, onExit }: AdminDashboardProps) {
                         ))
                       )}
                     </div>
+                  </div>
+
+                  <div className="border border-[#E5E5E5]/80 dark:border-[#262626] rounded-2xl p-5 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <h3 className="text-xs font-medium uppercase tracking-wider text-[#737373]">
+                          Maintenance
+                        </h3>
+                        <p className="text-xs text-[#737373] mt-1">
+                          Export legacy embedded image diagnostics for this store.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={exportingBackup}
+                        onClick={() => handleExportStoreBackup(selectedStore)}
+                        className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium border border-[#E5E5E5] dark:border-[#262626] rounded-full hover:bg-[#F5F5F7] dark:hover:bg-[#1C1C1E] transition-colors disabled:opacity-50"
+                      >
+                        {exportingBackup ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Download className="w-3.5 h-3.5" />
+                        )}
+                        <span>{exportingBackup ? 'Exporting...' : 'Backup JSON'}</span>
+                      </button>
+                    </div>
+                    {backupFeedback && (
+                      <p className="text-xs text-[#737373]">{backupFeedback}</p>
+                    )}
                   </div>
                 </div>
 

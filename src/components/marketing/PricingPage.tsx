@@ -8,7 +8,12 @@ import {
   InfoPageId,
   PlanId,
 } from '../../types/tunza';
-import { COUNTRY_CATALOG, DEFAULT_PLANS } from '../../lib/billingConfig';
+import {
+  COUNTRY_CATALOG,
+  DEFAULT_PLANS,
+  computeAnnualSavings,
+  formatBillingMoney,
+} from '../../lib/billingConfig';
 import { subscribeToBillingPlans } from '../../lib/tunzaBilling';
 import { BrandWordmark } from '../common/BrandWordmark';
 import { PlanCardsTriad } from '../common/PlanCardsTriad';
@@ -25,7 +30,7 @@ interface PricingPageProps {
 }
 
 const INITIAL_PLAN_LIST: BillingPlan[] = (
-  ['free', 'starter', 'growth', 'business'] as PlanId[]
+  ['free', 'pro'] as PlanId[]
 ).map((id) => DEFAULT_PLANS[id]);
 
 const PRICING_COUNTRIES: BillingCountryCode[] = ['UG', 'KE', 'TZ', 'RW'];
@@ -42,6 +47,8 @@ export function PricingPage({
   const [interval, setInterval] = useState<BillingInterval>('monthly');
 
   const currency = COUNTRY_CATALOG[country]?.defaultCurrency || 'UGX';
+  const proPlan = plansList.find((p) => p.id === 'pro') || DEFAULT_PLANS.pro;
+  const annualSavings = computeAnnualSavings(proPlan, country, currency);
 
   useEffect(() => {
     const unsub = subscribeToBillingPlans((_map, list) => {
@@ -113,7 +120,7 @@ export function PricingPage({
               onClick={() => onOpenAuth('signup')}
               className="min-h-[40px] px-5 py-2 text-[13px] sm:text-[14px] font-medium bg-[#111111] text-white dark:bg-[#FAFAFA] dark:text-[#111111] rounded-full hover:opacity-85 transition-opacity whitespace-nowrap shrink-0"
             >
-              Start free trial
+              Get Started Free
             </button>
             <button
               type="button"
@@ -210,7 +217,7 @@ export function PricingPage({
           </h1>
 
           <p className="text-sm sm:text-[15px] text-[#737373] dark:text-[#A3A3A3] leading-relaxed max-w-md mx-auto">
-            Try Growth free for 7 days. Pay only when you are ready with Mobile Money or card.
+            Start free forever, or upgrade to Pro anytime with Mobile Money or card.
           </p>
 
           {/* Clean Toggle + Currency */}
@@ -237,9 +244,11 @@ export function PricingPage({
                 }`}
               >
                 <span>Yearly</span>
-                <span className="text-[11px] text-[#737373] dark:text-[#A3A3A3]">
-                  Save 16%
-                </span>
+                {annualSavings > 0 && (
+                  <span className="text-[11px] font-semibold text-[#111111] dark:text-[#FAFAFA] tabular-nums">
+                    Save {formatBillingMoney(annualSavings, currency)}
+                  </span>
+                )}
               </button>
             </div>
 

@@ -60,6 +60,85 @@ export function checkSlugAvailability(
   return { available: true, normalized };
 }
 
+export function normalizeCustomDomainHost(raw: string): string {
+  const cleaned = String(raw ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\//, '')
+    .replace(/\/.*$/, '')
+    .replace(/:\d+$/, '')
+    .replace(/\.+$/, '');
+  return cleaned;
+}
+
+export function validateCustomDomainHost(raw: string): {
+  valid: boolean;
+  normalized: string;
+  reason?: string;
+} {
+  const normalized = normalizeCustomDomainHost(raw);
+  if (!normalized) {
+    return { valid: false, normalized: '', reason: 'Enter a domain name such as www.example.com.' };
+  }
+  if (normalized.length > 120 || !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/.test(normalized)) {
+    return { valid: false, normalized, reason: 'Enter a valid domain hostname (e.g. www.example.com).' };
+  }
+  const tld = normalized.split('.').pop() ?? '';
+  if (!/^[a-z]{2,24}$/.test(tld)) {
+    return { valid: false, normalized, reason: 'Domain must end with a valid top-level domain (e.g. .com, .shop).' };
+  }
+  if (
+    normalized === 'tunza.shop' ||
+    normalized.endsWith('.tunza.shop') ||
+    normalized === 'localhost' ||
+    normalized.endsWith('.localhost')
+  ) {
+    return {
+      valid: false,
+      normalized,
+      reason: 'Use your own domain instead of a tunza.shop or localhost address.',
+    };
+  }
+  return { valid: true, normalized };
+}
+
+export function createDomainVerificationToken(): string {
+  const bytes = new Uint8Array(12);
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i += 1) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  const hex = Array.from(bytes)
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+  return `tunza-verify-${hex}`;
+}
+
+export function extractCustomDomainFromLocation(): string | null {
+  if (typeof window === 'undefined') return null;
+  const host = window.location.hostname.toLowerCase();
+  if (
+    !host ||
+    host === 'localhost' ||
+    host === '127.0.0.1' ||
+    host === 'tunza.shop' ||
+    host === 'www.tunza.shop' ||
+    host === 'app.tunza.shop' ||
+    host.endsWith('.tunza.shop') ||
+    host.endsWith('.run.app') ||
+    host.endsWith('.web.app') ||
+    host.endsWith('.firebaseapp.com') ||
+    host.endsWith('.cloudfunctions.net') ||
+    host.endsWith('.aistudio.google.com')
+  ) {
+    return null;
+  }
+  return host.includes('.') ? host : null;
+}
+
 export function extractStoreHandleFromLocation(): string | null {
   if (typeof window === 'undefined') return null;
 
@@ -91,6 +170,30 @@ export function getStorePublicUrl(handle: string): string {
     return `https://${safe}.tunza.shop`;
   }
   return `${window.location.origin}/?store=${encodeURIComponent(safe)}`;
+}
+
+export function sanitizeSocialUrl(
+  raw: string | undefined,
+  network: 'facebook' | 'instagram' | 'tiktok'
+): string {
+  const trimmed = String(raw ?? '').trim();
+  if (!trimmed) return '';
+  if (/^https?:\/\//i.test(trimmed)) {
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        return parsed.toString();
+      }
+    } catch {
+      return '';
+    }
+    return '';
+  }
+  const handle = trimmed.replace(/^@+/, '').replace(/\s+/g, '');
+  if (!handle) return '';
+  if (network === 'facebook') return `https://facebook.com/${handle}`;
+  if (network === 'instagram') return `https://instagram.com/${handle}`;
+  return `https://tiktok.com/@${handle}`;
 }
 
 export function formatWhatsAppLink(phone: string, message: string): string {

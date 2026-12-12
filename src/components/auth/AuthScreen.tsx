@@ -23,7 +23,6 @@ import {
   createStoreAtomic,
   ensureUserProfile,
 } from '../../lib/tunzaFirestore';
-import { startStoreFreeTrialRemote } from '../../lib/tunzaBilling';
 import { uploadStoreImageToStorage } from '../../lib/tunzaStorage';
 import {
   OnboardingDraft,
@@ -149,8 +148,6 @@ export function AuthScreen({
         : `${Date.now()}${Math.random().toString(36).slice(2, 8)}`;
     return `store-${rand}`;
   });
-  const [startTrialWithStore, setStartTrialWithStore] = useState(true);
-  const [trialStartedOnCreate, setTrialStartedOnCreate] = useState(false);
   const [uploadingLogo, setUploadingLogo] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [completedStore, setCompletedStore] = useState<StoreProfile | null>(null);
@@ -568,17 +565,6 @@ export function AuthScreen({
         template: draft.template,
       });
 
-      let activatedTrial = false;
-      if (startTrialWithStore && createdStore.id) {
-        try {
-          await startStoreFreeTrialRemote(createdStore.id);
-          activatedTrial = true;
-        } catch {
-          // If ineligible or offline, store still creates cleanly on Free plan
-        }
-      }
-      setTrialStartedOnCreate(activatedTrial);
-
       clearOnboardingDraft(activeUser.uid);
       setCompletedStore(createdStore);
       setCompletedAccount(
@@ -673,7 +659,7 @@ export function AuthScreen({
                     ? 'Enter your email to receive a password reset link.'
                     : authMode === 'login'
                       ? 'Access your store dashboard or finish setup.'
-                      : 'Start with a 7-day free trial — no card required.'}
+                      : 'Launch your online store for free.'}
                 </p>
               </div>
 
@@ -1017,7 +1003,7 @@ export function AuthScreen({
                       <div className="p-4 bg-[#F5F5F7] dark:bg-[#161618] rounded-2xl">
                         <p className="text-sm font-medium">2. Claim your subdomain</p>
                         <p className="text-xs text-[#737373] mt-1">
-                          Get your own address like example.tunza.shop and a QR business card.
+                          Get your own address like example.tunza.shop to share anywhere.
                         </p>
                       </div>
                       <div className="p-4 bg-[#F5F5F7] dark:bg-[#161618] rounded-2xl">
@@ -1478,21 +1464,6 @@ export function AuthScreen({
                         </div>
                       </div>
                     </div>
-
-                    <label className="flex items-start gap-2.5 p-3.5 bg-[#F5F5F7] dark:bg-[#161618] rounded-xl cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={startTrialWithStore}
-                        onChange={(e) => setStartTrialWithStore(e.target.checked)}
-                        className="w-4 h-4 mt-0.5 accent-[#111111] dark:accent-[#FAFAFA] shrink-0"
-                      />
-                      <span className="text-xs text-[#737373] leading-snug">
-                        <strong className="text-[#111111] dark:text-[#FAFAFA]">
-                          Start 7-day Growth free trial
-                        </strong>{' '}
-                        — no card required, reverts to Free automatically.
-                      </span>
-                    </label>
                   </div>
                 )}
 
@@ -1512,7 +1483,7 @@ export function AuthScreen({
                         <span className="font-mono text-[#111111] dark:text-[#FAFAFA]">
                           {getStoreDisplayPath(completedStore.handle)}
                         </span>
-                        .{trialStartedOnCreate ? ' Your 7-day Growth free trial is active.' : ''}
+                        .
                       </p>
                     </div>
 
@@ -1575,9 +1546,7 @@ export function AuthScreen({
                           : draft.step === 7
                             ? isSubmitting
                               ? 'Creating store...'
-                              : startTrialWithStore
-                                ? 'Create store & start trial'
-                                : 'Create store'
+                              : 'Create store'
                             : 'Continue'}
                       </span>
                       {draft.step !== 7 && !isSubmitting && (

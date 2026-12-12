@@ -215,9 +215,9 @@ export function AppWorkflowShowcase() {
 
       {/* Live Coded Animated App Stage */}
       <div className="lg:col-span-7">
-        <div className="apple-card bg-[#F5F5F7] dark:bg-[#141416] border border-[#E5E5E5]/80 dark:border-[#262626] rounded-3xl overflow-hidden">
+        <div className="bg-[#F4F4F6] dark:bg-[#131316] border border-[#E5E5E7] dark:border-[#242429] rounded-3xl overflow-hidden shadow-[0_1px_2px_rgba(0,0,0,0.03),0_16px_40px_rgba(0,0,0,0.05)] dark:shadow-[0_1px_2px_rgba(0,0,0,0.3),0_20px_48px_rgba(0,0,0,0.4)]">
           {/* Simulated Browser Header */}
-          <div className="px-4 sm:px-5 py-3 bg-white/80 dark:bg-[#18181B] border-b border-[#E5E5E5]/80 dark:border-[#262626] flex items-center justify-between gap-3">
+          <div className="px-4 sm:px-5 py-3.5 bg-white/90 dark:bg-[#18181C] border-b border-[#E5E5E7] dark:border-[#242429] flex items-center justify-between gap-3">
             <div className="flex items-center gap-2 text-xs font-mono text-[#737373] truncate">
               <Store className="w-3.5 h-3.5 shrink-0 text-[#111111] dark:text-[#FAFAFA]" />
               <span className="truncate">
@@ -351,8 +351,8 @@ export function AppWorkflowShowcase() {
                             <p className="text-xs sm:text-sm font-medium truncate">
                               {prod.name}
                             </p>
-                            <p className="text-[11px] text-[#737373]">
-                              {prod.category} · {prod.stock} in stock
+                            <p className="text-[11px] text-[#737373] dark:text-[#A1A1AA]">
+                              Options: {prod.variants.slice(0, 3).join(', ')}
                             </p>
                           </div>
                         </div>

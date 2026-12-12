@@ -43,6 +43,8 @@ export const billingInitiateCheckout = onCall(FUNCTION_OPTIONS, async (request) 
     autoRenewRequested: data.autoRenewRequested,
     phoneNumber: data.phoneNumber,
     redirectUrl: data.redirectUrl,
+    idempotencyKey: data.idempotencyKey,
+    replacePending: data.replacePending,
   });
 });
 
@@ -52,6 +54,7 @@ export const billingVerifyPayment = onCall(FUNCTION_OPTIONS, async (request) => 
   return verifyAndApplyPayment(identity, {
     txRef: data.txRef,
     transactionId: data.transactionId,
+    cancelled: data.cancelled,
   });
 });
 

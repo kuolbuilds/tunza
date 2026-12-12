@@ -3,16 +3,20 @@ import { FieldValue } from 'firebase-admin/firestore';
 import { HttpsError } from 'firebase-functions/v2/https';
 import { adminAuth, AuthIdentity, db, enforceRateLimit, safeId } from './db.js';
 import {
+  CHECKOUT_SESSION_TTL_MS,
   computeEffectivePlanId,
   computeNextPeriodEndMs,
   COUNTRY_CATALOG,
   DEFAULT_PLANS,
   extractEntitlements,
+  formatProductLimit,
   GRACE_PERIOD_MS,
   isPaymentMethodSupported,
   normalizeCountryCode,
+  normalizePlanId,
+  PENDING_PAYMENT_EXPIRY_MS,
   resolvePlanPrice,
-  TRIAL_DURATION_MS,
+  validateAndNormalizeMobileMoneyPhone,
 } from './defaults.js';
 import { sendBillingEmailIdempotent } from './email.js';
 import {
@@ -37,7 +41,7 @@ import {
   SubscriptionStatus,
 } from './types.js';
 
-const VALID_PLAN_IDS: PlanId[] = ['free', 'starter', 'growth', 'business'];
+const VALID_PLAN_IDS: PlanId[] = ['free', 'pro'];
 const VALID_COUNTRIES: CountryCode[] = ['UG', 'KE', 'TZ', 'RW', 'SS'];
 const VALID_CURRENCIES: CurrencyCode[] = ['UGX', 'KES', 'TZS', 'RWF', 'SSP', 'USD'];
 const VALID_METHODS: PaymentMethodId[] = [
@@ -103,9 +107,7 @@ export async function ensureDefaultPlansSeeded(): Promise<Record<PlanId, Billing
 
   return {
     free: existing.get('free') || DEFAULT_PLANS.free,
-    starter: existing.get('starter') || DEFAULT_PLANS.starter,
-    growth: existing.get('growth') || DEFAULT_PLANS.growth,
-    business: existing.get('business') || DEFAULT_PLANS.business,
+    pro: existing.get('pro') || DEFAULT_PLANS.pro,
   };
 }
 
@@ -142,109 +144,11 @@ async function getStoreContext(storeId: string, expectedOwnerUid?: string) {
   };
 }
 
-export async function startFreeTrial(identity: AuthIdentity, rawStoreId: unknown) {
-  const storeId = safeId(rawStoreId);
-  await enforceRateLimit(`trial_${identity.uid}`, 5, 60 * 60 * 1000);
-
-  const ctx = await getStoreContext(storeId, identity.uid);
-  if (ctx.status === 'Suspended') {
-    throw new HttpsError('failed-precondition', 'Suspended stores cannot activate a trial.');
-  }
-
-  const plans = await ensureDefaultPlansSeeded();
-  const growthPlan = plans.growth;
-  const nowMs = Date.now();
-  const trialEndsAtMs = nowMs + TRIAL_DURATION_MS;
-  const defaultCurrency = COUNTRY_CATALOG[ctx.country].defaultCurrency;
-
-  await db.runTransaction(async (tx) => {
-    const trialRef = db.doc(`trialEligibility/${identity.uid}`);
-    const subRef = db.doc(`subscriptions/${storeId}`);
-    const [trialSnap, subSnap] = await Promise.all([tx.get(trialRef), tx.get(subRef)]);
-
-    if (trialSnap.exists) {
-      throw new HttpsError(
-        'failed-precondition',
-        'Your account has already used its one-time 7-day Growth trial.'
-      );
-    }
-
-    if (subSnap.exists) {
-      const current = subSnap.data() as StoreSubscriptionRecord;
-      if (current.status === 'active' && current.planId !== 'free') {
-        throw new HttpsError(
-          'failed-precondition',
-          'You already have an active paid subscription.'
-        );
-      }
-      if (current.status === 'trialing') {
-        throw new HttpsError('failed-precondition', 'A free trial is already active.');
-      }
-    }
-
-    tx.set(trialRef, {
-      ownerUid: identity.uid,
-      storeId,
-      usedAtMs: nowMs,
-      trialEndsAtMs,
-      createdAt: FieldValue.serverTimestamp(),
-    });
-
-    const record: StoreSubscriptionRecord = {
-      storeId,
-      ownerUid: identity.uid,
-      planId: 'growth',
-      effectivePlanId: 'growth',
-      status: 'trialing',
-      interval: 'monthly',
-      country: ctx.country,
-      currency: defaultCurrency,
-      autoRenew: false,
-      cancelAtPeriodEnd: false,
-      scheduledDowngradePlanId: '',
-      maxProductsLimit: growthPlan.maxProducts,
-      entitlements: extractEntitlements(growthPlan),
-      trialStartedAtMs: nowMs,
-      trialEndsAtMs,
-      currentPeriodStartMs: nowMs,
-      currentPeriodEndMs: trialEndsAtMs,
-    };
-
-    tx.set(subRef, {
-      ...record,
-      createdAt: subSnap.exists ? subSnap.get('createdAt') || FieldValue.serverTimestamp() : FieldValue.serverTimestamp(),
-      updatedAt: FieldValue.serverTimestamp(),
-    });
-  });
-
-  const recipientEmail = ctx.ownerEmail || identity.email;
-  if (recipientEmail) {
-    await sendBillingEmailIdempotent({
-      dedupeKey: `trial_started_${storeId}_${identity.uid}`,
-      eventType: 'trial_started',
-      storeId,
-      storeName: ctx.storeName,
-      ownerUid: identity.uid,
-      recipientEmail,
-      subject: `Your 7-day Growth trial for ${ctx.storeName} has started`,
-      headline: '7-day Growth trial activated',
-      summary:
-        'You now have full access to up to 250 products, promotional pricing badges, custom domains, and 90-day analytics with no card required.',
-      details: [
-        { label: 'Store', value: ctx.storeName },
-        { label: 'Trial Plan', value: 'Growth (Free for 7 days)' },
-        { label: 'Trial Ends', value: formatDate(trialEndsAtMs) },
-        { label: 'After Trial', value: 'Reverts automatically to Free if unpaid' },
-      ],
-    });
-  }
-
-  return {
-    ok: true,
-    planId: 'growth',
-    status: 'trialing',
-    trialEndsAtMs,
-  };
+export async function startFreeTrial(_identity: AuthIdentity, _rawStoreId: unknown) {
+  throw new HttpsError(
+    'failed-precondition',
+    'Pro subscriptions are activated only after confirmed payment. Please upgrade to Pro through checkout.'
+  );
 }
 
 export interface InitiateCheckoutInput {
@@ -257,6 +161,8 @@ export interface InitiateCheckoutInput {
   autoRenewRequested?: unknown;
   phoneNumber?: unknown;
   redirectUrl?: unknown;
+  idempotencyKey?: unknown;
+  replacePending?: unknown;
 }
 
 export async function initiateCheckout(
@@ -266,10 +172,16 @@ export async function initiateCheckout(
   const storeId = safeId(input.storeId);
   await enforceRateLimit(`checkout_${identity.uid}`, 12, 10 * 60 * 1000);
 
-  const planId = String(input.planId ?? '').trim() as PlanId;
-  if (planId !== 'starter' && planId !== 'growth' && planId !== 'business') {
-    throw new HttpsError('invalid-argument', 'Please select a valid paid plan.');
+  const rawPlanId = String(input.planId ?? '').trim().toLowerCase();
+  if (
+    rawPlanId !== 'pro' &&
+    rawPlanId !== 'starter' &&
+    rawPlanId !== 'growth' &&
+    rawPlanId !== 'business'
+  ) {
+    throw new HttpsError('invalid-argument', 'Please select the Pro plan.');
   }
+  const planId: PlanId = 'pro';
 
   const interval = String(input.interval ?? '').trim() as BillingInterval;
   if (interval !== 'monthly' && interval !== 'yearly') {
@@ -297,6 +209,24 @@ export async function initiateCheckout(
       `${paymentMethod} in ${currency} is not currently enabled for ${COUNTRY_CATALOG[country]?.name ?? country}.`
     );
   }
+
+  let normalizedPhone: string | undefined;
+  if (paymentMethod !== 'card') {
+    const phoneCheck = validateAndNormalizeMobileMoneyPhone(country, input.phoneNumber);
+    if (!phoneCheck.ok) {
+      throw new HttpsError('invalid-argument', phoneCheck.error);
+    }
+    normalizedPhone = phoneCheck.e164;
+  } else if (typeof input.phoneNumber === 'string' && input.phoneNumber.trim()) {
+    normalizedPhone = input.phoneNumber.trim();
+  }
+
+  const rawIdempotency =
+    typeof input.idempotencyKey === 'string'
+      ? input.idempotencyKey.trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 80)
+      : '';
+  const idempotencyKey = rawIdempotency.length >= 8 ? rawIdempotency : undefined;
+  const replacePending = input.replacePending === true;
 
   const ctx = await getStoreContext(storeId, identity.uid);
   if (ctx.status === 'Suspended') {
@@ -332,6 +262,71 @@ export async function initiateCheckout(
   }
 
   const nowMs = Date.now();
+
+  // Protect against duplicate concurrent payment requests using single-field storeId query
+  const storePaymentsSnap = await db
+    .collection('payments')
+    .where('storeId', '==', storeId)
+    .get();
+
+  for (const pDoc of storePaymentsSnap.docs) {
+    const pData = pDoc.data() as BillingPaymentRecord;
+    if (pData.status !== 'pending') continue;
+
+    const pExpiresAtMs =
+      typeof pData.expiresAtMs === 'number' && pData.expiresAtMs > 0
+        ? pData.expiresAtMs
+        : (pData.createdAtMs || 0) + CHECKOUT_SESSION_TTL_MS;
+
+    if (nowMs >= pExpiresAtMs) {
+      await pDoc.ref.update({
+        status: 'expired',
+        failureReason: 'Payment session expired without confirmation.',
+        verifiedAtMs: nowMs,
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+      continue;
+    }
+
+    const sameRequest =
+      Boolean(idempotencyKey && pData.idempotencyKey === idempotencyKey) ||
+      (pData.planId === planId &&
+        pData.interval === interval &&
+        pData.country === country &&
+        pData.currency === currency &&
+        pData.paymentMethod === paymentMethod &&
+        (normalizedPhone ? pData.phoneNumber === normalizedPhone : true));
+
+    if (sameRequest && pData.checkoutUrl && !replacePending) {
+      return {
+        ok: true,
+        txRef: pData.txRef,
+        checkoutUrl: pData.checkoutUrl,
+        amount: pData.amount,
+        currency: pData.currency,
+        planId,
+        interval: pData.interval,
+        expiresAtMs: pExpiresAtMs,
+        deduplicated: true,
+      };
+    }
+
+    if (replacePending) {
+      await pDoc.ref.update({
+        status: 'cancelled',
+        failureReason: 'Replaced by a newer checkout attempt.',
+        verifiedAtMs: nowMs,
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+    } else if (pData.checkoutUrl) {
+      throw new HttpsError(
+        'already-exists',
+        'A payment request is already pending for this store. Complete it or cancel it before starting a new request.'
+      );
+    }
+  }
+
+  const expiresAtMs = nowMs + CHECKOUT_SESSION_TTL_MS;
   const txRef = `tunza_${storeId.replace(/[^a-zA-Z0-9]/g, '').slice(0, 10)}_${nowMs}_${randomBytes(3).toString('hex')}`;
   const redirectUrl = sanitizeRedirectUrl(input.redirectUrl, txRef);
 
@@ -356,9 +351,13 @@ export async function initiateCheckout(
     currency,
     amount,
     paymentMethod,
+    ...(normalizedPhone ? { phoneNumber: normalizedPhone } : {}),
+    ...(idempotencyKey ? { idempotencyKey } : {}),
     autoRenewRequested,
     status: 'pending',
     provider: 'flutterwave',
+    expiresAtMs,
+    createdAtMs: nowMs,
   };
 
   await db.doc(`payments/${txRef}`).set({
@@ -383,9 +382,6 @@ export async function initiateCheckout(
   );
 
   try {
-    const cleanPhone =
-      typeof input.phoneNumber === 'string' ? input.phoneNumber.trim() : undefined;
-
     const checkout = await initiateFlutterwaveCheckout({
       txRef,
       amount,
@@ -395,7 +391,7 @@ export async function initiateCheckout(
       redirectUrl,
       customerEmail,
       customerName: ctx.ownerName || 'Tunza Merchant',
-      customerPhone: cleanPhone,
+      customerPhone: normalizedPhone,
       title: `Tunza.shop — ${plan.name} Plan`,
       description: `${plan.name} (${interval}) subscription for ${ctx.storeName}`,
       paymentPlanId: flutterwavePlanId,
@@ -424,6 +420,8 @@ export async function initiateCheckout(
       currency,
       planId,
       interval,
+      expiresAtMs,
+      deduplicated: false,
     };
   } catch (err) {
     const reason = err instanceof Error ? err.message : 'Checkout initiation failed';
@@ -440,10 +438,14 @@ async function applyVerifiedTransaction(params: {
   verifiedTx: FlutterwaveVerifiedTx;
   expectedTxRef?: string;
   eventSource: 'verify_call' | 'webhook';
+  cancelledHint?: boolean;
 }): Promise<{
-  status: 'successful' | 'failed' | 'pending';
+  status: 'successful' | 'failed' | 'cancelled' | 'pending' | 'expired';
   txRef: string;
   planId?: PlanId;
+  interval?: BillingInterval;
+  currentPeriodEndMs?: number;
+  expiresAtMs?: number;
   deduplicated?: boolean;
   message?: string;
 }> {
@@ -495,7 +497,7 @@ async function applyVerifiedTransaction(params: {
         storeId: matchedSub.storeId,
         ownerUid: matchedSub.ownerUid,
         ownerEmail: verifiedTx.customer?.email || '',
-        planId: matchedSub.planId,
+        planId: normalizePlanId(matchedSub.planId),
         interval: matchedSub.interval,
         country: matchedSub.country,
         currency: matchedSub.currency,
@@ -505,6 +507,7 @@ async function applyVerifiedTransaction(params: {
         status: 'pending',
         provider: 'flutterwave',
         flutterwaveTxId: String(verifiedTx.id),
+        createdAtMs: nowMs,
         createdAt: FieldValue.serverTimestamp(),
         updatedAt: FieldValue.serverTimestamp(),
       });
@@ -517,23 +520,64 @@ async function applyVerifiedTransaction(params: {
   }
 
   const payment = paymentSnap.data() as BillingPaymentRecord;
+  const normalizedPaymentPlanId: PlanId =
+    normalizePlanId(payment.planId) === 'pro' ? 'pro' : 'free';
   const resolvedTxRef = payment.txRef;
+  const sessionExpiresAtMs =
+    typeof payment.expiresAtMs === 'number' && payment.expiresAtMs > 0
+      ? payment.expiresAtMs
+      : (payment.createdAtMs || nowMs) + CHECKOUT_SESSION_TTL_MS;
 
   if (payment.status === 'successful') {
+    const subSnap = await db.doc(`subscriptions/${payment.storeId}`).get();
+    const subData = subSnap.exists ? (subSnap.data() as StoreSubscriptionRecord) : null;
     return {
       status: 'successful',
       txRef: resolvedTxRef,
-      planId: payment.planId,
+      planId: normalizedPaymentPlanId,
+      interval: payment.interval,
+      currentPeriodEndMs: subData?.currentPeriodEndMs,
       deduplicated: true,
     };
   }
 
   if (flwStatus === 'pending') {
-    return { status: 'pending', txRef: resolvedTxRef, message: 'Payment is still processing.' };
+    if (params.cancelledHint) {
+      await paymentDocRef.update({
+        status: 'cancelled',
+        failureReason: 'Payment was cancelled before completion.',
+        verifiedAtMs: nowMs,
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+      return {
+        status: 'cancelled',
+        txRef: resolvedTxRef,
+        message: 'Payment was cancelled before completion. No charge was confirmed.',
+      };
+    }
+    if (params.eventSource === 'verify_call' && nowMs >= sessionExpiresAtMs) {
+      await paymentDocRef.update({
+        status: 'expired',
+        failureReason: 'Payment session expired without Mobile Money confirmation.',
+        verifiedAtMs: nowMs,
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+      return {
+        status: 'expired',
+        txRef: resolvedTxRef,
+        message: 'This payment session expired before Mobile Money confirmation.',
+      };
+    }
+    return {
+      status: 'pending',
+      txRef: resolvedTxRef,
+      expiresAtMs: sessionExpiresAtMs,
+      message: 'Waiting for Mobile Money confirmation from your phone.',
+    };
   }
 
   const plans = await ensureDefaultPlansSeeded();
-  const plan = plans[payment.planId] || DEFAULT_PLANS[payment.planId];
+  const plan = plans[normalizedPaymentPlanId] || DEFAULT_PLANS[normalizedPaymentPlanId];
   const ctx = await getStoreContext(payment.storeId);
   const recipientEmail = payment.ownerEmail || ctx.ownerEmail;
 
@@ -543,9 +587,25 @@ async function applyVerifiedTransaction(params: {
     paidCurrency === payment.currency && paidAmount >= payment.amount;
 
   if (flwStatus !== 'successful' || !amountMatches) {
+    const isCancelled = flwStatus === 'cancelled' || Boolean(params.cancelledHint && flwStatus !== 'failed');
+    const isExpired = flwStatus === 'expired';
+    const nextPaymentStatus: BillingPaymentRecord['status'] = !amountMatches && flwStatus === 'successful'
+      ? 'failed'
+      : isCancelled
+        ? 'cancelled'
+        : isExpired
+          ? 'expired'
+          : 'failed';
     const failureReason =
       flwStatus !== 'successful'
-        ? String(verifiedTx.processor_response || `Payment ${flwStatus || 'failed'}`)
+        ? String(
+            verifiedTx.processor_response ||
+              (isCancelled
+                ? 'Payment was cancelled before completion.'
+                : isExpired
+                  ? 'Payment session expired before confirmation.'
+                  : `Payment ${flwStatus || 'failed'}`)
+          )
         : `Paid ${paidCurrency} ${paidAmount} did not match expected ${payment.currency} ${payment.amount}`;
 
     let enteredGrace = false;
@@ -554,7 +614,7 @@ async function applyVerifiedTransaction(params: {
       if (latestPay.get('status') === 'successful') return;
 
       tx.update(paymentDocRef!, {
-        status: 'failed',
+        status: nextPaymentStatus,
         flutterwaveTxId: String(verifiedTx.id || ''),
         flwRef: String(verifiedTx.flw_ref || ''),
         failureReason: failureReason.slice(0, 300),
@@ -568,7 +628,7 @@ async function applyVerifiedTransaction(params: {
         const currentSub = subSnap.data() as StoreSubscriptionRecord;
         const wasPaidAndDue =
           (currentSub.status === 'active' || currentSub.status === 'past_due') &&
-          currentSub.planId !== 'free' &&
+          normalizePlanId(currentSub.planId) !== 'free' &&
           Boolean(currentSub.currentPeriodEndMs && nowMs >= currentSub.currentPeriodEndMs - 24 * 60 * 60 * 1000);
 
         if (wasPaidAndDue) {
@@ -583,7 +643,7 @@ async function applyVerifiedTransaction(params: {
       }
     });
 
-    if (recipientEmail) {
+    if (recipientEmail && nextPaymentStatus === 'failed') {
       await sendBillingEmailIdempotent({
         dedupeKey: `payment_failed_${resolvedTxRef}`,
         eventType: 'payment_failed',
@@ -608,7 +668,7 @@ async function applyVerifiedTransaction(params: {
     }
 
     return {
-      status: 'failed',
+      status: nextPaymentStatus as 'failed' | 'cancelled' | 'expired',
       txRef: resolvedTxRef,
       message: failureReason,
     };
@@ -636,7 +696,7 @@ async function applyVerifiedTransaction(params: {
     const samePlanExtendBase =
       existingSub &&
       existingSub.status === 'active' &&
-      existingSub.planId === payment.planId &&
+      normalizePlanId(existingSub.planId) === normalizedPaymentPlanId &&
       existingSub.currentPeriodEndMs &&
       existingSub.currentPeriodEndMs > nowMs
         ? existingSub.currentPeriodEndMs
@@ -647,8 +707,8 @@ async function applyVerifiedTransaction(params: {
     const newSubRecord: StoreSubscriptionRecord = {
       storeId: payment.storeId,
       ownerUid: payment.ownerUid,
-      planId: payment.planId,
-      effectivePlanId: payment.planId,
+      planId: normalizedPaymentPlanId,
+      effectivePlanId: normalizedPaymentPlanId,
       status: 'active',
       interval: payment.interval,
       country: payment.country,
@@ -717,7 +777,7 @@ async function applyVerifiedTransaction(params: {
       storeName: ctx.storeName,
       ownerUid: payment.ownerUid,
       ownerEmail: recipientEmail,
-      planId: payment.planId,
+      planId: normalizedPaymentPlanId,
       planName: plan.name,
       interval: payment.interval,
       country: payment.country,
@@ -735,10 +795,14 @@ async function applyVerifiedTransaction(params: {
   });
 
   if (!didActivate) {
+    const subSnap = await db.doc(`subscriptions/${payment.storeId}`).get();
+    const subData = subSnap.exists ? (subSnap.data() as StoreSubscriptionRecord) : null;
     return {
       status: 'successful',
       txRef: resolvedTxRef,
-      planId: payment.planId,
+      planId: normalizedPaymentPlanId,
+      interval: payment.interval,
+      currentPeriodEndMs: subData?.currentPeriodEndMs ?? periodEndMs,
       deduplicated: true,
     };
   }
@@ -772,11 +836,11 @@ async function applyVerifiedTransaction(params: {
       recipientEmail,
       subject: `${plan.name} plan is now active for ${ctx.storeName}`,
       headline: `${plan.name} subscription active`,
-      summary: `Your storefront limits and features have been upgraded immediately (up to ${plan.maxProducts.toLocaleString()} products).`,
+      summary: `Your storefront limits and features have been upgraded immediately (${formatProductLimit(plan.maxProducts)}).`,
       details: [
         { label: 'Store', value: ctx.storeName },
         { label: 'Active Plan', value: plan.name },
-        { label: 'Product Limit', value: `${plan.maxProducts.toLocaleString()} products` },
+        { label: 'Product Limit', value: formatProductLimit(plan.maxProducts) },
         { label: 'Next Renewal', value: formatDate(periodEndMs) },
       ],
     });
@@ -803,40 +867,109 @@ async function applyVerifiedTransaction(params: {
   return {
     status: 'successful',
     txRef: resolvedTxRef,
-    planId: payment.planId,
+    planId: normalizedPaymentPlanId,
+    interval: payment.interval,
+    currentPeriodEndMs: periodEndMs,
     deduplicated: false,
   };
 }
 
 export async function verifyAndApplyPayment(
   identity: AuthIdentity,
-  input: { txRef?: unknown; transactionId?: unknown }
+  input: { txRef?: unknown; transactionId?: unknown; cancelled?: unknown }
 ) {
-  await enforceRateLimit(`verify_${identity.uid}`, 20, 10 * 60 * 1000);
+  await enforceRateLimit(`verify_${identity.uid}`, 40, 10 * 60 * 1000);
   const txRef = typeof input.txRef === 'string' ? input.txRef.trim() : '';
   const transactionId =
     typeof input.transactionId === 'string' || typeof input.transactionId === 'number'
       ? String(input.transactionId).trim()
       : '';
+  const cancelledHint = input.cancelled === true;
 
   if (!txRef && !transactionId) {
     throw new HttpsError('invalid-argument', 'Missing transaction reference.');
   }
 
+  let existingPaySnap: FirebaseFirestore.DocumentSnapshot | null = null;
   if (txRef) {
-    const paySnap = await db.doc(`payments/${txRef}`).get();
-    if (!paySnap.exists) {
+    existingPaySnap = await db.doc(`payments/${txRef}`).get();
+    if (!existingPaySnap.exists) {
       throw new HttpsError('not-found', 'Transaction reference not found.');
     }
-    if (paySnap.get('ownerUid') !== identity.uid) {
+    if (existingPaySnap.get('ownerUid') !== identity.uid) {
       throw new HttpsError('permission-denied', 'Unauthorized transaction reference.');
+    }
+
+    const currentPay = existingPaySnap.data() as BillingPaymentRecord;
+    if (currentPay.status === 'successful') {
+      const subSnap = await db.doc(`subscriptions/${currentPay.storeId}`).get();
+      const subData = subSnap.exists ? (subSnap.data() as StoreSubscriptionRecord) : null;
+      return {
+        status: 'successful' as const,
+        txRef,
+        planId: normalizePlanId(currentPay.planId),
+        interval: currentPay.interval,
+        currentPeriodEndMs: subData?.currentPeriodEndMs,
+        deduplicated: true,
+      };
     }
   }
 
-  const verifiedTx = await verifyFlutterwaveTransaction({
-    transactionId: transactionId || undefined,
-    txRef: txRef || undefined,
-  });
+  const nowMs = Date.now();
+  let verifiedTx: FlutterwaveVerifiedTx;
+  try {
+    verifiedTx = await verifyFlutterwaveTransaction({
+      transactionId: transactionId || undefined,
+      txRef: txRef || undefined,
+    });
+  } catch (err) {
+    if (existingPaySnap?.exists && existingPaySnap.get('status') === 'pending') {
+      const pData = existingPaySnap.data() as BillingPaymentRecord;
+      const expiresAtMs =
+        typeof pData.expiresAtMs === 'number' && pData.expiresAtMs > 0
+          ? pData.expiresAtMs
+          : (pData.createdAtMs || nowMs) + CHECKOUT_SESSION_TTL_MS;
+
+      if (cancelledHint) {
+        await existingPaySnap.ref.update({
+          status: 'cancelled',
+          failureReason: 'Payment was cancelled before completion.',
+          verifiedAtMs: nowMs,
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+        return {
+          status: 'cancelled' as const,
+          txRef,
+          message: 'Payment was cancelled before completion. No charge was confirmed.',
+        };
+      }
+
+      if (nowMs >= expiresAtMs) {
+        await existingPaySnap.ref.update({
+          status: 'expired',
+          failureReason: 'Payment session expired before Mobile Money confirmation.',
+          verifiedAtMs: nowMs,
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+        return {
+          status: 'expired' as const,
+          txRef,
+          message: 'This payment session expired before Mobile Money confirmation.',
+        };
+      }
+
+      const rawMsg = err instanceof Error ? err.message.toLowerCase() : '';
+      if (rawMsg.includes('no transaction was found')) {
+        return {
+          status: 'pending' as const,
+          txRef,
+          expiresAtMs,
+          message: 'Waiting for you to authorize the Mobile Money request.',
+        };
+      }
+    }
+    throw err;
+  }
 
   // Verify ownership after lookup if only transactionId was supplied
   if (verifiedTx.tx_ref) {
@@ -850,6 +983,7 @@ export async function verifyAndApplyPayment(
     verifiedTx,
     expectedTxRef: txRef || verifiedTx.tx_ref,
     eventSource: 'verify_call',
+    cancelledHint,
   });
 }
 
@@ -1024,7 +1158,7 @@ export async function manageSubscription(
             'Your paid features remain active until the end of your current billing period, after which your store safely returns to Free without losing any products or data.',
           details: [
             { label: 'Store', value: ctx.storeName },
-            { label: 'Plan', value: sub.planId.toUpperCase() },
+            { label: 'Plan', value: normalizePlanId(sub.planId).toUpperCase() },
             {
               label: 'Paid Access Until',
               value: formatDate(sub.currentPeriodEndMs || sub.trialEndsAtMs || nowMs),
@@ -1038,17 +1172,16 @@ export async function manageSubscription(
   }
 
   if (action === 'schedule_downgrade') {
-    const targetPlanId = String(input.targetPlanId ?? '').trim() as PlanId;
+    const targetPlanId = normalizePlanId(String(input.targetPlanId ?? ''));
     if (!VALID_PLAN_IDS.includes(targetPlanId)) {
       throw new HttpsError('invalid-argument', 'Invalid downgrade plan.');
     }
+    const currentPlanId = normalizePlanId(sub.planId);
     const order: Record<PlanId, number> = {
       free: 0,
-      starter: 1,
-      growth: 2,
-      business: 3,
+      pro: 1,
     };
-    if (order[targetPlanId] >= order[sub.planId]) {
+    if (order[targetPlanId] >= order[currentPlanId]) {
       throw new HttpsError(
         'invalid-argument',
         'Downgrade target must be lower than your current plan.'
@@ -1095,7 +1228,7 @@ export async function manageStaff(
     if (maxStaff <= 1) {
       throw new HttpsError(
         'permission-denied',
-        'Multiple staff accounts require the Business plan.'
+        'Multiple staff accounts require the Pro plan.'
       );
     }
     const email = String(input.email ?? '').trim().toLowerCase();
@@ -1126,7 +1259,7 @@ export async function manageStaff(
     if (existingMembers.size >= maxAdditionalStaff) {
       throw new HttpsError(
         'failed-precondition',
-        `Your Business plan includes up to ${maxStaff} team seats (owner + ${maxAdditionalStaff} staff).`
+        `Your Pro plan includes up to ${maxStaff} team seats (owner + ${maxAdditionalStaff} staff).`
       );
     }
 
@@ -1197,6 +1330,7 @@ export async function adminBillingAction(
     }
 
     const fallback = DEFAULT_PLANS[planId];
+    const parsedMaxProducts = Number(rawPlan?.maxProducts ?? fallback.maxProducts);
     const nextPlan: BillingPlan = {
       id: planId,
       name: String(rawPlan?.name ?? fallback.name).trim().slice(0, 60) || fallback.name,
@@ -1206,7 +1340,10 @@ export async function adminBillingAction(
         : fallback.sortOrder,
       active: rawPlan?.active !== false,
       highlighted: Boolean(rawPlan?.highlighted),
-      maxProducts: Math.max(1, Math.round(Number(rawPlan?.maxProducts ?? fallback.maxProducts))),
+      maxProducts:
+        parsedMaxProducts < 0
+          ? -1
+          : Math.max(1, Math.round(Number.isFinite(parsedMaxProducts) ? parsedMaxProducts : 10)),
       maxStores: Math.max(1, Math.round(Number(rawPlan?.maxStores ?? fallback.maxStores))),
       maxStaff: Math.max(1, Math.round(Number(rawPlan?.maxStaff ?? fallback.maxStaff))),
       storageLimitMb: Math.max(10, Math.round(Number(rawPlan?.storageLimitMb ?? fallback.storageLimitMb))),
@@ -1347,7 +1484,7 @@ export async function adminBillingAction(
       adminEmail: adminIdentity.email,
       reason: reason.slice(0, 300),
       previousStatus: prevData?.status || 'none',
-      previousPlanId: prevData?.planId || 'free',
+      previousPlanId: normalizePlanId(prevData?.planId || 'free'),
       newStatus: status,
       newPlanId: planId,
       effectivePlanId,
@@ -1469,7 +1606,7 @@ export async function runSubscriptionLifecycleSweep(nowMs = Date.now()): Promise
     const ctx = await getStoreContext(sub.storeId).catch(() => null);
     if (!ctx) continue;
 
-    // 1. Trialing check (7-day trial expiration + 48h ending-soon reminder)
+    // 1. Legacy trialing check (if any legacy trial records exist)
     if (sub.status === 'trialing' && sub.trialEndsAtMs) {
       if (nowMs >= sub.trialEndsAtMs) {
         await docSnap.ref.update({
@@ -1490,10 +1627,10 @@ export async function runSubscriptionLifecycleSweep(nowMs = Date.now()): Promise
             storeName: ctx.storeName,
             ownerUid: sub.ownerUid,
             recipientEmail: ctx.ownerEmail,
-            subject: `Your Growth trial for ${ctx.storeName} has ended`,
-            headline: 'Trial ended — store moved to Free',
+            subject: `Your Pro access for ${ctx.storeName} has ended`,
+            headline: 'Access ended — store moved to Free',
             summary:
-              'All of your products and store data remain safely preserved. Upgrade anytime to restore Growth limits and custom domain features.',
+              'All of your products and store data remain safely preserved. Upgrade to Pro anytime to restore unlimited products and premium features.',
             details: [
               { label: 'Store', value: ctx.storeName },
               { label: 'Current Plan', value: 'Free (10 products)' },
@@ -1512,13 +1649,13 @@ export async function runSubscriptionLifecycleSweep(nowMs = Date.now()): Promise
           storeName: ctx.storeName,
           ownerUid: sub.ownerUid,
           recipientEmail: ctx.ownerEmail,
-          subject: `2 days left on your Growth trial for ${ctx.storeName}`,
-          headline: 'Your 7-day Growth trial ends soon',
+          subject: `2 days left on your Pro preview for ${ctx.storeName}`,
+          headline: 'Your Pro preview ends soon',
           summary:
-            'Choose Starter, Growth, or Business in your Billing dashboard to keep your extended product capacity and features without interruption.',
+            'Upgrade to Pro in your Billing dashboard to keep unlimited products, custom customization, and store analytics without interruption.',
           details: [
             { label: 'Store', value: ctx.storeName },
-            { label: 'Trial Ends', value: formatDate(sub.trialEndsAtMs) },
+            { label: 'Ends', value: formatDate(sub.trialEndsAtMs) },
           ],
         });
         if (res.sent) remindersSent += 1;
@@ -1651,6 +1788,36 @@ export async function runSubscriptionLifecycleSweep(nowMs = Date.now()): Promise
         });
         enteredGrace += 1;
       }
+    }
+  }
+
+  // Expire stale pending payment sessions past their expiry window
+  const pendingPays = await db
+    .collection('payments')
+    .where('status', '==', 'pending')
+    .limit(100)
+    .get();
+  for (const pDoc of pendingPays.docs) {
+    const pData = pDoc.data() as BillingPaymentRecord;
+    const createdMs =
+      typeof pData.createdAtMs === 'number' && pData.createdAtMs > 0
+        ? pData.createdAtMs
+        : pDoc.createTime
+          ? pDoc.createTime.toMillis()
+          : 0;
+    const expiryMs =
+      typeof pData.expiresAtMs === 'number' && pData.expiresAtMs > 0
+        ? pData.expiresAtMs
+        : createdMs > 0
+          ? createdMs + PENDING_PAYMENT_EXPIRY_MS
+          : 0;
+    if (expiryMs > 0 && nowMs >= expiryMs) {
+      await pDoc.ref.update({
+        status: 'expired',
+        failureReason: 'Payment session expired without confirmation.',
+        verifiedAtMs: nowMs,
+        updatedAt: FieldValue.serverTimestamp(),
+      });
     }
   }
 

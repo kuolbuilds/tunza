@@ -36,7 +36,11 @@ import {
   VisitorSeries,
 } from '../types/tunza';
 import { EMPTY_VISITOR_SERIES } from '../data/mockData';
-import { checkSlugAvailability, slugifyStoreName } from '../utils/storage';
+import {
+  checkSlugAvailability,
+  normalizeCustomDomainHost,
+  slugifyStoreName,
+} from '../utils/storage';
 import { deriveLogoText } from '../utils/image';
 import { formatDurationFromHours, isEffectivelySuspended } from '../utils/suspension';
 
@@ -136,10 +140,16 @@ function mapDocToStore(data: Record<string, unknown>, id: string): StoreProfile 
     phone: String(data.phone ?? ''),
     email: String(data.email ?? ''),
     country: String(data.country ?? 'Uganda'),
+    city: String(data.city ?? ''),
+    address: String(data.address ?? ''),
     location: String(data.location ?? ''),
     currency: VALID_CURRENCIES.has(String(data.currency))
       ? String(data.currency)
       : 'UGX',
+    operatingHours: String(data.operatingHours ?? ''),
+    socialFacebook: String(data.socialFacebook ?? ''),
+    socialInstagram: String(data.socialInstagram ?? ''),
+    socialTiktok: String(data.socialTiktok ?? ''),
     published: data.published !== false,
     status: (data.status as StoreProfile['status']) ?? 'Active',
     suspendedUntilMs: Number(data.suspendedUntilMs ?? 0),
@@ -160,6 +170,9 @@ function mapDocToStore(data: Record<string, unknown>, id: string): StoreProfile 
       data.customDomainStatus === 'verified'
         ? data.customDomainStatus
         : 'none',
+    customDomainVerificationToken: String(data.customDomainVerificationToken ?? ''),
+    customDomainLastCheckedAtMs: Number(data.customDomainLastCheckedAtMs ?? 0),
+    customDomainVerificationError: String(data.customDomainVerificationError ?? ''),
     accentColor: sanitizeHexColor(String(data.accentColor ?? ''), '#111111'),
     backgroundColor: sanitizeHexColor(
       String(data.backgroundColor ?? ''),
@@ -877,7 +890,43 @@ export async function updateStoreAtomic(
   nextStore: StoreProfile,
   currentProducts: Product[]
 ): Promise<void> {
-  const prevHandle = slugifyStoreName(prevStore.handle);
+  const signedInUid = auth.currentUser?.uid || '';
+  if (!signedInUid) {
+    throw new Error('Your sign-in session expired. Please sign in again to save changes.');
+  }
+  const effectiveOwnerUid = signedInUid || ownerUid;
+
+  const storeRef = doc(db, 'stores', storeId);
+  let liveStoreData: Record<string, unknown> | null = null;
+  try {
+    const liveStoreSnap = await getDocPreferServer(storeRef);
+    if (!liveStoreSnap.exists()) {
+      throw new Error('Store record could not be found. Please refresh and try again.');
+    }
+    liveStoreData = liveStoreSnap.data();
+  } catch (readErr) {
+    if (
+      readErr instanceof Error &&
+      readErr.message.includes('could not be found')
+    ) {
+      throw readErr;
+    }
+    handleFirestoreError(readErr, OperationType.GET, `stores/${storeId}`);
+  }
+
+  const liveOwnerUid = String(liveStoreData?.ownerUid ?? '');
+  if (!liveOwnerUid || liveOwnerUid !== signedInUid) {
+    throw new Error(
+      'You are signed in with a different account than the store owner. Please sign in as the store owner and try again.'
+    );
+  }
+  if (String(liveStoreData?.status ?? 'Active') === 'Suspended') {
+    throw new Error('This store is currently suspended and cannot be updated.');
+  }
+
+  const liveHandleRaw = String(liveStoreData?.handle ?? prevStore.handle ?? '');
+  const rawLiveHandle = liveHandleRaw.trim();
+  const prevHandle = slugifyStoreName(rawLiveHandle || prevStore.handle);
   const nextHandleCheck = await checkHandleAvailableRemote(
     nextStore.handle,
     prevHandle
@@ -889,36 +938,72 @@ export async function updateStoreAtomic(
 
   const cleanName = clampStr(nextStore.name, 120);
   if (!cleanName) throw new Error('Store name is required.');
-  const cleanLocation = clampStr(nextStore.location, 160);
+  const cleanCountry = clampStr(nextStore.country || 'Uganda', 80);
+  const cleanCity = clampStr(nextStore.city, 80);
+  const cleanAddress = clampStr(nextStore.address, 200);
+  const derivedLocation =
+    nextStore.location?.trim() ||
+    (cleanCity
+      ? cleanCity.toLowerCase().includes(cleanCountry.toLowerCase())
+        ? cleanCity
+        : `${cleanCity}, ${cleanCountry}`
+      : prevStore.location || cleanCountry);
+  const cleanLocation = clampStr(derivedLocation, 160);
   if (!cleanLocation) throw new Error('Store location is required.');
   const cleanWhatsapp = clampStr(nextStore.whatsapp, 32);
   if (cleanWhatsapp.length < 5) {
     throw new Error('Enter a valid WhatsApp number.');
   }
 
-  const batch = writeBatch(db);
+  const prevCustomDomain = normalizeCustomDomainHost(
+    String(liveStoreData?.customDomain ?? prevStore.customDomain ?? '')
+  );
+  const hasCustomDomainUpdate = nextStore.customDomain !== undefined;
+  const nextCustomDomain = hasCustomDomainUpdate
+    ? clampStr(normalizeCustomDomainHost(nextStore.customDomain ?? ''), 120)
+    : prevCustomDomain;
 
-  if (nextHandle !== prevHandle) {
-    if (prevHandle) {
-      const prevHandleSnap = await getDoc(doc(db, 'handles', prevHandle));
+  const handleChanged = nextHandle !== liveHandleRaw;
+  const batch = handleChanged ? writeBatch(db) : null;
+
+  if (batch) {
+    const handlesToCheck = Array.from(
+      new Set([rawLiveHandle, prevHandle].filter((h) => /^[a-z0-9-]{3,48}$/.test(h)))
+    );
+    for (const oldHandle of handlesToCheck) {
+      if (oldHandle === nextHandle) continue;
+      const prevHandleSnap = await getDocPreferServer(doc(db, 'handles', oldHandle));
       if (
         prevHandleSnap.exists() &&
-        String(prevHandleSnap.data().ownerUid ?? '') === ownerUid
+        (String(prevHandleSnap.data().ownerUid ?? '') === effectiveOwnerUid ||
+          String(prevHandleSnap.data().storeId ?? '') === storeId)
       ) {
-        batch.delete(doc(db, 'handles', prevHandle));
+        batch.delete(doc(db, 'handles', oldHandle));
       }
     }
 
-    const nextHandleSnap = await getDoc(doc(db, 'handles', nextHandle));
+    const nextHandleSnap = await getDocPreferServer(doc(db, 'handles', nextHandle));
     if (nextHandleSnap.exists()) {
-      if (String(nextHandleSnap.data().storeId ?? '') !== storeId) {
+      const existingHandleData = nextHandleSnap.data();
+      if (String(existingHandleData.storeId ?? '') !== storeId) {
         throw new Error('This store URL is already taken.');
+      }
+      if (
+        String(existingHandleData.ownerUid ?? '') !== effectiveOwnerUid ||
+        String(existingHandleData.handle ?? '') !== nextHandle
+      ) {
+        batch.set(doc(db, 'handles', nextHandle), {
+          handle: nextHandle,
+          storeId,
+          ownerUid: effectiveOwnerUid,
+          createdAt: serverTimestamp(),
+        });
       }
     } else {
       batch.set(doc(db, 'handles', nextHandle), {
         handle: nextHandle,
         storeId,
-        ownerUid,
+        ownerUid: effectiveOwnerUid,
         createdAt: serverTimestamp(),
       });
     }
@@ -940,44 +1025,120 @@ export async function updateStoreAtomic(
     100
   );
 
-  const privateRef = doc(db, 'stores', storeId, 'private', 'info');
-  const privateSnap = await getDoc(privateRef);
-  if (privateSnap.exists()) {
-    batch.update(privateRef, {
-      ownerName: cleanOwnerName,
-      whatsapp: cleanWhatsapp,
-      phone: cleanPhone,
-      email: cleanEmail,
-      updatedAt: serverTimestamp(),
-    });
-  } else {
-    batch.set(privateRef, {
-      storeId,
-      ownerUid,
-      ownerName: cleanOwnerName,
-      whatsapp: cleanWhatsapp,
-      phone: cleanPhone,
-      email: cleanEmail,
-      suspendedReason: clampStr(prevStore.suspendedReason, 300),
-      suspendedAt: clampStr(prevStore.suspendedAt, 40),
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
+  const liveDomainStatus = String(
+    liveStoreData?.customDomainStatus ?? prevStore.customDomainStatus ?? 'none'
+  );
+  const keepVerifiedCustomDomain =
+    Boolean(nextCustomDomain) &&
+    nextCustomDomain === prevCustomDomain &&
+    liveDomainStatus === 'verified' &&
+    nextStore.customDomainStatus === 'verified';
+
+  const sanitizedLiveCheckedMs = Math.max(
+    0,
+    Math.round(Number(liveStoreData?.customDomainLastCheckedAtMs ?? 0) || 0)
+  );
+  const sanitizedFallbackCustomDomainFields: Record<string, unknown> = {};
+  if (!hasCustomDomainUpdate && liveStoreData) {
+    if (
+      'customDomain' in liveStoreData &&
+      typeof liveStoreData.customDomain !== 'string'
+    ) {
+      sanitizedFallbackCustomDomainFields.customDomain = '';
+    }
+    if (
+      'customDomainStatus' in liveStoreData &&
+      liveStoreData.customDomainStatus !== 'none' &&
+      liveStoreData.customDomainStatus !== 'pending_verification' &&
+      liveStoreData.customDomainStatus !== 'verified'
+    ) {
+      sanitizedFallbackCustomDomainFields.customDomainStatus = 'none';
+    }
+    if (
+      'customDomainVerificationToken' in liveStoreData &&
+      typeof liveStoreData.customDomainVerificationToken !== 'string'
+    ) {
+      sanitizedFallbackCustomDomainFields.customDomainVerificationToken = '';
+    }
+    if (
+      'customDomainLastCheckedAtMs' in liveStoreData &&
+      (typeof liveStoreData.customDomainLastCheckedAtMs !== 'number' ||
+        !Number.isInteger(liveStoreData.customDomainLastCheckedAtMs) ||
+        liveStoreData.customDomainLastCheckedAtMs < 0)
+    ) {
+      sanitizedFallbackCustomDomainFields.customDomainLastCheckedAtMs =
+        sanitizedLiveCheckedMs;
+    }
+    if (
+      'customDomainVerificationError' in liveStoreData &&
+      typeof liveStoreData.customDomainVerificationError !== 'string'
+    ) {
+      sanitizedFallbackCustomDomainFields.customDomainVerificationError = '';
+    }
   }
 
-  batch.update(doc(db, 'stores', storeId), {
+  const nextCustomDomainFields = hasCustomDomainUpdate
+    ? nextCustomDomain
+      ? {
+          customDomain: keepVerifiedCustomDomain
+            ? String(liveStoreData?.customDomain ?? nextCustomDomain)
+            : nextCustomDomain,
+          customDomainStatus: keepVerifiedCustomDomain
+            ? ('verified' as const)
+            : ('pending_verification' as const),
+          customDomainVerificationToken: clampStr(
+            nextStore.customDomainVerificationToken ||
+              prevStore.customDomainVerificationToken ||
+              '',
+            64
+          ),
+          customDomainLastCheckedAtMs: keepVerifiedCustomDomain
+            ? Math.max(
+                0,
+                Math.round(
+                  Number(
+                    liveStoreData?.customDomainLastCheckedAtMs ??
+                      prevStore.customDomainLastCheckedAtMs ??
+                      0
+                  ) || 0
+                )
+              )
+            : Math.max(
+                0,
+                Math.round(Number(nextStore.customDomainLastCheckedAtMs ?? 0) || 0)
+              ),
+          customDomainVerificationError: keepVerifiedCustomDomain
+            ? ''
+            : clampStr(nextStore.customDomainVerificationError, 240),
+        }
+      : {
+          customDomain: '',
+          customDomainStatus: 'none' as const,
+          customDomainVerificationToken: '',
+          customDomainLastCheckedAtMs: 0,
+          customDomainVerificationError: '',
+        }
+    : sanitizedFallbackCustomDomainFields;
+
+  const storeUpdatePayload: Record<string, unknown> = {
     name: cleanName,
-    handle: nextHandle,
+    ...(handleChanged ? { handle: nextHandle } : {}),
     logoText: clampStr(nextStore.logoText || deriveLogoText(cleanName), 4) || 'TS',
     logoUrl: clampStr(nextStore.logoUrl, 400000),
     businessCategory: clampStr(nextStore.businessCategory || 'General Retail', 80),
     description: clampStr(nextStore.description, 600),
     whatsapp: showWhatsappPublicly ? cleanWhatsapp : '',
-    country: clampStr(nextStore.country || 'Uganda', 80),
+    country: cleanCountry,
+    city: cleanCity,
+    address: cleanAddress,
     location: cleanLocation,
     currency: VALID_CURRENCIES.has(nextStore.currency)
       ? nextStore.currency
       : 'UGX',
+    operatingHours: clampStr(nextStore.operatingHours, 120),
+    socialFacebook: clampStr(nextStore.socialFacebook, 200),
+    socialInstagram: clampStr(nextStore.socialInstagram, 200),
+    socialTiktok: clampStr(nextStore.socialTiktok, 200),
     published: Boolean(nextStore.published),
     template,
     seoTitle: clampStr(
@@ -988,16 +1149,7 @@ export async function updateStoreAtomic(
     showWhatsappPublicly,
     allowCustomerReports: nextStore.allowCustomerReports !== false,
     customCategories: sanitizeCategories(nextStore.customCategories),
-    ...(nextStore.customDomain !== undefined
-      ? {
-          customDomain: clampStr(nextStore.customDomain, 120).toLowerCase(),
-          customDomainStatus: nextStore.customDomain?.trim()
-            ? nextStore.customDomainStatus === 'verified'
-              ? 'verified'
-              : 'pending_verification'
-            : 'none',
-        }
-      : {}),
+    ...nextCustomDomainFields,
     accentColor: sanitizeHexColor(nextStore.accentColor, '#111111'),
     backgroundColor: sanitizeHexColor(nextStore.backgroundColor, '#FFFFFF'),
     textColor: sanitizeHexColor(nextStore.textColor, '#111111'),
@@ -1008,12 +1160,71 @@ export async function updateStoreAtomic(
     suspendedReason: deleteField(),
     suspendedAt: deleteField(),
     updatedAt: serverTimestamp(),
-  });
+  };
 
   try {
-    await batch.commit();
+    if (batch) {
+      batch.update(storeRef, storeUpdatePayload);
+      await batch.commit();
+    } else {
+      await updateDoc(storeRef, storeUpdatePayload);
+    }
   } catch (err) {
+    console.warn('Store update rejected by Firestore:', {
+      handleChanged,
+      payloadKeys: Object.keys(storeUpdatePayload),
+    });
     handleFirestoreError(err, OperationType.UPDATE, `stores/${storeId}`);
+  }
+
+  const privateRef = doc(db, 'stores', storeId, 'private', 'info');
+  try {
+    const privateSnap = await getDocPreferServer(privateRef);
+    if (privateSnap.exists()) {
+      await updateDoc(privateRef, {
+        ownerName: cleanOwnerName,
+        whatsapp: cleanWhatsapp,
+        phone: cleanPhone,
+        email: cleanEmail,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(privateRef, {
+        storeId,
+        ownerUid: effectiveOwnerUid,
+        ownerName: cleanOwnerName,
+        whatsapp: cleanWhatsapp,
+        phone: cleanPhone,
+        email: cleanEmail,
+        suspendedReason: clampStr(prevStore.suspendedReason, 300),
+        suspendedAt: clampStr(prevStore.suspendedAt, 40),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (privErr) {
+    handleFirestoreError(
+      privErr,
+      OperationType.UPDATE,
+      `stores/${storeId}/private/info`
+    );
+  }
+
+  if (hasCustomDomainUpdate && prevCustomDomain && nextCustomDomain !== prevCustomDomain) {
+    try {
+      const prevDomainRef = doc(db, 'customDomains', prevCustomDomain);
+      const prevDomainSnap = await getDocPreferServer(prevDomainRef);
+      if (
+        prevDomainSnap.exists() &&
+        String(prevDomainSnap.data().ownerUid ?? '') === effectiveOwnerUid
+      ) {
+        const cleanupBatch = writeBatch(db);
+        cleanupBatch.delete(prevDomainRef);
+        await cleanupBatch.commit();
+      }
+    } catch {
+      // Non-critical stale customDomains cleanup
+    }
   }
 
   if (cleanName !== prevStore.name) {
@@ -1100,33 +1311,21 @@ export async function addProductAtomic(
   const productId = makeId('prod');
   const cleanName = clampStr(input.name, 140);
   if (!cleanName) throw new Error('Product name is required.');
-  const cleanCategory = clampStr(input.category, 60);
-  if (!cleanCategory) throw new Error('Product category is required.');
+  const cleanCategory = clampStr(input.category || 'General', 60) || 'General';
   const price = Math.max(1, Math.min(1000000000, Math.round(Number(input.price) || 1)));
-  const promoPriceRaw = Number(input.promoPrice ?? 0);
-  const promoPrice =
-    Number.isFinite(promoPriceRaw) && promoPriceRaw > 0 && promoPriceRaw < price
-      ? Math.round(promoPriceRaw)
-      : 0;
-  const promoBadge = clampStr(input.promoBadge, 32);
-  const stock = Math.max(0, Math.min(1000000, Math.round(Number(input.stock) || 0)));
+  const stock = 1;
   const image = clampStr(input.image, 500000);
   const description = clampStr(input.description || `${cleanName} available now.`, 1200);
   const variants = sanitizeVariants(input.variants);
 
   const storeRef = doc(db, 'stores', storeId);
-  const subRef = doc(db, 'subscriptions', storeId);
   const productRef = doc(db, 'stores', storeId, 'products', productId);
 
-  // Read authoritative server state first so stale productsCount or quota limits
-  // are surfaced or reconciled cleanly before running the atomic transaction.
+  // Read authoritative server state first so stale productsCount is
+  // reconciled cleanly before running the atomic transaction.
   let storeSnap: DocumentSnapshot;
-  let subSnap: DocumentSnapshot | null = null;
   try {
-    [storeSnap, subSnap] = await Promise.all([
-      getDocPreferServer(storeRef),
-      getDocPreferServer(subRef).catch(() => null),
-    ]);
+    storeSnap = await getDocPreferServer(storeRef);
   } catch (readErr) {
     handleFirestoreError(readErr, OperationType.GET, `stores/${storeId}`);
   }
@@ -1140,32 +1339,31 @@ export async function addProductAtomic(
     throw new Error('This store is currently suspended and cannot add new products.');
   }
 
-  const maxProducts =
-    subSnap && subSnap.exists() && typeof subSnap.get('maxProductsLimit') === 'number'
-      ? Number(subSnap.get('maxProductsLimit'))
-      : 10;
-
-  if (currentProductsCount >= maxProducts) {
-    throw new ProductQuotaExceededError(maxProducts);
-  }
-
   const rawCount = storeData.productsCount;
   const hasValidIntCounter =
     typeof rawCount === 'number' && Number.isInteger(rawCount) && rawCount >= 0;
+  const resolvedOwnerUid = String(storeData.ownerUid ?? '') || effectiveOwnerUid;
 
-  if (!hasValidIntCounter || Number(rawCount) > currentProductsCount) {
-    try {
-      await updateDoc(storeRef, {
-        productsCount: currentProductsCount,
-        updatedAt: serverTimestamp(),
-      });
-    } catch (syncErr) {
-      handleFirestoreError(syncErr, OperationType.UPDATE, `stores/${storeId}`);
-    }
-  } else if (Number(rawCount) >= maxProducts) {
-    throw new ProductQuotaExceededError(maxProducts);
-  }
+  const productPayload = {
+    id: productId,
+    storeId,
+    ownerUid: resolvedOwnerUid,
+    storePublished: Boolean(storePublished),
+    name: cleanName,
+    category: cleanCategory,
+    price,
+    stock,
+    views: 0,
+    featured: false,
+    image,
+    description,
+    variants,
+    createdDate: todayIsoDate(),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
 
+  let createdViaFallback = false;
   try {
     await runTransaction(db, async (tx) => {
       const liveStoreSnap = await tx.get(storeRef);
@@ -1187,146 +1385,102 @@ export async function addProductAtomic(
           ? liveRawCount
           : 0;
 
-      if (baseCount >= maxProducts) {
-        throw new ProductQuotaExceededError(maxProducts);
-      }
-
-      const liveCategories = Array.isArray(liveData.customCategories)
-        ? liveData.customCategories.map((c) => String(c))
-        : existingCategories;
-      const mergedCategories = sanitizeCategories([...liveCategories, cleanCategory]);
-
       tx.set(productRef, {
-        id: productId,
-        storeId,
+        ...productPayload,
         ownerUid: liveOwnerUid,
-        storePublished: Boolean(storePublished),
-        name: cleanName,
-        category: cleanCategory,
-        price,
-        ...(promoPrice > 0 ? { promoPrice } : {}),
-        ...(promoBadge ? { promoBadge } : {}),
-        stock,
-        views: 0,
-        featured: Boolean(input.featured),
-        image,
-        description,
-        variants,
-        createdDate: todayIsoDate(),
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
       });
 
       tx.update(storeRef, {
-        customCategories: mergedCategories,
         productsCount: baseCount + 1,
         updatedAt: serverTimestamp(),
       });
     });
   } catch (err) {
-    if (err instanceof ProductQuotaExceededError) {
-      throw err;
-    }
     if (
       err instanceof Error &&
       (err.message.includes('suspended') || err.message.includes('could not be found'))
     ) {
       throw err;
     }
-    handleFirestoreError(
-      err,
-      OperationType.CREATE,
-      `stores/${storeId}/products/${productId}`
-    );
+
+    const errCode =
+      typeof err === 'object' && err !== null && 'code' in err
+        ? String((err as { code?: string }).code)
+        : '';
+    const errMsg = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
+    const isPermErr =
+      errCode === 'permission-denied' || errMsg.includes('permission');
+
+    if (isPermErr) {
+      try {
+        await setDoc(productRef, productPayload);
+        createdViaFallback = true;
+      } catch (fallbackErr) {
+        handleFirestoreError(
+          fallbackErr,
+          OperationType.CREATE,
+          `stores/${storeId}/products/${productId}`
+        );
+      }
+    } else {
+      handleFirestoreError(
+        err,
+        OperationType.CREATE,
+        `stores/${storeId}/products/${productId}`
+      );
+    }
   }
 
-  // Non-blocking low-stock alert log after product creation succeeds
-  const cleanNotifEmail = clampStr(ownerEmail, 160);
-  if (lowStockAlerts && stock <= 5 && cleanNotifEmail.length >= 3) {
-    const notifId = makeId('notif');
-    void setDoc(doc(db, 'stores', storeId, 'notifications', notifId), {
-      id: notifId,
-      storeId,
-      ownerUid: effectiveOwnerUid,
-      recipientEmail: cleanNotifEmail,
-      subject: clampStr(`Low stock alert: ${cleanName}`, 160),
-      body: clampStr(
-        `${cleanName} currently has ${stock} unit${stock === 1 ? '' : 's'} left in stock.`,
-        1000
-      ),
-      type: 'low_stock',
-      status: 'Logged',
-      createdAt: serverTimestamp(),
+  if (createdViaFallback) {
+    const baseCount = hasValidIntCounter ? Number(rawCount) : currentProductsCount;
+    void updateDoc(storeRef, {
+      productsCount: baseCount + 1,
+      updatedAt: serverTimestamp(),
     }).catch(() => {
-      // Non-critical alert log
+      // Non-critical store counter sync after product creation succeeded
     });
   }
 }
 
 export async function updateProductAtomic(
   storeId: string,
-  ownerUid: string,
+  _ownerUid: string,
   productId: string,
   storePublished: boolean,
-  existingCategories: string[],
-  ownerEmail: string,
-  lowStockAlerts: boolean,
+  _existingCategories: string[],
+  _ownerEmail: string,
+  _lowStockAlerts: boolean,
   input: Omit<Product, 'id' | 'views' | 'createdAt'>
 ): Promise<void> {
   const signedInUid = auth.currentUser?.uid || '';
   if (!signedInUid) {
     throw new Error('Your sign-in session expired. Please sign in again and retry.');
   }
-  const effectiveOwnerUid = signedInUid || ownerUid;
   const cleanName = clampStr(input.name, 140);
   if (!cleanName) throw new Error('Product name is required.');
-  const cleanCategory = clampStr(input.category, 60);
-  if (!cleanCategory) throw new Error('Product category is required.');
+  const cleanCategory = clampStr(input.category || 'General', 60) || 'General';
   const price = Math.max(1, Math.min(1000000000, Math.round(Number(input.price) || 1)));
-  const promoPriceRaw = Number(input.promoPrice ?? 0);
-  const promoPrice =
-    Number.isFinite(promoPriceRaw) && promoPriceRaw > 0 && promoPriceRaw < price
-      ? Math.round(promoPriceRaw)
-      : 0;
-  const promoBadge = clampStr(input.promoBadge, 32);
-  const stock = Math.max(0, Math.min(1000000, Math.round(Number(input.stock) || 0)));
+  const stock = 1;
   const image = clampStr(input.image, 500000);
   const description = clampStr(input.description || `${cleanName} available now.`, 1200);
   const variants = sanitizeVariants(input.variants);
 
-  const storeRef = doc(db, 'stores', storeId);
   const productRef = doc(db, 'stores', storeId, 'products', productId);
 
   try {
-    await runTransaction(db, async (tx) => {
-      const liveStoreSnap = await tx.get(storeRef);
-      const liveCategories =
-        liveStoreSnap.exists() && Array.isArray(liveStoreSnap.get('customCategories'))
-          ? (liveStoreSnap.get('customCategories') as unknown[]).map((c) => String(c))
-          : existingCategories;
-      const mergedCategories = sanitizeCategories([...liveCategories, cleanCategory]);
-
-      tx.update(productRef, {
-        name: cleanName,
-        category: cleanCategory,
-        price,
-        promoPrice,
-        promoBadge,
-        stock,
-        featured: Boolean(input.featured),
-        image,
-        description,
-        variants,
-        storePublished,
-        updatedAt: serverTimestamp(),
-      });
-
-      if (liveStoreSnap.exists()) {
-        tx.update(storeRef, {
-          customCategories: mergedCategories,
-          updatedAt: serverTimestamp(),
-        });
-      }
+    await updateDoc(productRef, {
+      name: cleanName,
+      category: cleanCategory,
+      price,
+      promoPrice: 0,
+      promoBadge: '',
+      stock,
+      featured: false,
+      image,
+      description,
+      variants,
+      storePublished,
+      updatedAt: serverTimestamp(),
     });
   } catch (err) {
     handleFirestoreError(
@@ -1334,27 +1488,6 @@ export async function updateProductAtomic(
       OperationType.UPDATE,
       `stores/${storeId}/products/${productId}`
     );
-  }
-
-  const cleanNotifEmail = clampStr(ownerEmail, 160);
-  if (lowStockAlerts && stock <= 5 && cleanNotifEmail.length >= 3) {
-    const notifId = makeId('notif');
-    void setDoc(doc(db, 'stores', storeId, 'notifications', notifId), {
-      id: notifId,
-      storeId,
-      ownerUid: effectiveOwnerUid,
-      recipientEmail: cleanNotifEmail,
-      subject: clampStr(`Low stock alert: ${cleanName}`, 160),
-      body: clampStr(
-        `${cleanName} stock updated to ${stock} unit${stock === 1 ? '' : 's'} remaining.`,
-        1000
-      ),
-      type: 'low_stock',
-      status: 'Logged',
-      createdAt: serverTimestamp(),
-    }).catch(() => {
-      // Non-critical alert log
-    });
   }
 }
 
@@ -1546,6 +1679,92 @@ export function subscribeToPublicStoreByHandle(
   };
 }
 
+export function subscribeToPublicStoreByCustomDomain(
+  rawDomain: string,
+  callbacks: {
+    onStore: (store: StoreProfile) => void;
+    onProducts: (products: Product[]) => void;
+    onError: (message: string) => void;
+  }
+): () => void {
+  const domain = normalizeCustomDomainHost(rawDomain);
+  let unsubStore: Unsubscribe | null = null;
+  let unsubProducts: Unsubscribe | null = null;
+  let cancelled = false;
+
+  if (!domain) {
+    callbacks.onError('This custom domain is not valid.');
+    return () => {};
+  }
+
+  getDoc(doc(db, 'customDomains', domain))
+    .then((domainSnap) => {
+      if (cancelled) return;
+      if (!domainSnap.exists() || domainSnap.data().verified !== true) {
+        callbacks.onError('We could not find a verified Tunza.shop storefront at this domain.');
+        return;
+      }
+      const storeId = String(domainSnap.data().storeId ?? '');
+      if (!storeId) {
+        callbacks.onError('This storefront is unavailable.');
+        return;
+      }
+
+      unsubStore = onSnapshot(
+        doc(db, 'stores', storeId),
+        (storeSnap) => {
+          if (!storeSnap.exists()) {
+            callbacks.onError('This storefront is unavailable.');
+            return;
+          }
+          const mapped = mapDocToStore(storeSnap.data(), storeSnap.id);
+          const mappedDomain = normalizeCustomDomainHost(mapped.customDomain ?? '');
+          if (mapped.customDomainStatus !== 'verified' || mappedDomain !== domain) {
+            callbacks.onError('This custom domain is not actively verified for this store.');
+            return;
+          }
+          if (!mapped.published) {
+            callbacks.onError('This storefront is currently in draft mode.');
+            return;
+          }
+          if (isEffectivelySuspended(mapped.status, mapped.suspendedUntilMs)) {
+            callbacks.onProducts([]);
+            callbacks.onStore(mapped);
+            return;
+          }
+          callbacks.onStore(mapped);
+        },
+        (err) => {
+          callbacks.onError(
+            err.message.includes('permission')
+              ? 'This storefront is currently private or unavailable.'
+              : 'Unable to load storefront.'
+          );
+        }
+      );
+
+      unsubProducts = subscribeToStoreProducts(
+        storeId,
+        { publicOnly: true },
+        callbacks.onProducts,
+        () => {
+          // Handled via store listener
+        }
+      );
+    })
+    .catch(() => {
+      if (!cancelled) {
+        callbacks.onError('Unable to load custom domain storefront right now.');
+      }
+    });
+
+  return () => {
+    cancelled = true;
+    unsubStore?.();
+    unsubProducts?.();
+  };
+}
+
 // Analytics tracking is handled via src/lib/analytics.ts -> Cloud Function trackStoreAnalytics.
 
 // --- Admin Subscriptions & Moderation ---
@@ -1719,6 +1938,33 @@ export async function fetchAdminStoreInventory(
   }
 }
 
+export async function fetchAdminStoreBackupData(
+  storeId: string
+): Promise<{ store: StoreProfile; products: Product[] }> {
+  const storePath = `stores/${storeId}`;
+  try {
+    const [storeSnap, privSnap, prodSnap] = await Promise.all([
+      getDoc(doc(db, 'stores', storeId)),
+      getDoc(doc(db, 'stores', storeId, 'private', 'info')),
+      getDocs(collection(db, 'stores', storeId, 'products')),
+    ]);
+
+    if (!storeSnap.exists()) {
+      throw new Error('Store record could not be found.');
+    }
+
+    const baseStore = mapDocToStore(storeSnap.data(), storeSnap.id);
+    const fullStore = mergePrivateIntoStore(
+      baseStore,
+      privSnap.exists() ? privSnap.data() : null
+    );
+    const products = prodSnap.docs.map((d) => mapDocToProduct(d.data(), d.id));
+    return { store: fullStore, products };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, storePath);
+  }
+}
+
 export async function updateAdminStoreSuspension(
   storeId: string,
   nextStatus: 'Active' | 'Suspended',
@@ -1761,18 +2007,21 @@ export async function updateAdminStoreSuspension(
       });
     } else if (storeSnap.exists()) {
       const s = storeSnap.data();
-      batch.set(privateRef, {
-        storeId,
-        ownerUid: String(s.ownerUid ?? ''),
-        ownerName: clampStr(String(s.ownerName ?? ''), 100),
-        whatsapp: clampStr(String(s.whatsapp ?? ''), 32),
-        phone: clampStr(String(s.phone ?? s.whatsapp ?? ''), 32),
-        email: clampStr(String(s.email ?? ''), 160),
-        suspendedReason,
-        suspendedAt,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
+      const targetOwnerUid = String(s.ownerUid ?? '').trim();
+      if (targetOwnerUid && /^[a-zA-Z0-9_-]{1,128}$/.test(targetOwnerUid)) {
+        batch.set(privateRef, {
+          storeId,
+          ownerUid: targetOwnerUid,
+          ownerName: clampStr(String(s.ownerName ?? ''), 100),
+          whatsapp: clampStr(String(s.whatsapp ?? ''), 32),
+          phone: clampStr(String(s.phone ?? s.whatsapp ?? ''), 32),
+          email: clampStr(String(s.email ?? ''), 160),
+          suspendedReason,
+          suspendedAt,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
     }
 
     await batch.commit();

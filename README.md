@@ -79,18 +79,18 @@ Each merchant signs up, receives a unique Store ID (`store-...`) and public stor
         │   ├── AppWorkflowShowcase.tsx
         │   └── PricingPage.tsx       # Public pricing page (Monthly/Yearly + currency selector triad)
         ├── auth/
-        │   └── AuthScreen.tsx        # Google login + 7-step store onboarding wizard (with optional trial)
+        │   └── AuthScreen.tsx        # Google login + 7-step store onboarding wizard (Free plan default)
         ├── owner/
         │   ├── OwnerDashboard.tsx    # Store owner workspace (Overview, Products, Store, Analytics, Billing, Settings)
-        │   ├── MyStoreSection.tsx    # Store ID display/copy, profile, categories, URL/SEO, contact, theme, team, QR
+        │   ├── MyStoreSection.tsx    # Store profile, categories, URL/SEO, contact, theme, team, QR (Store ID kept backend-only)
         │   ├── ProductFormModal.tsx  # Two-column rectangular window for adding/editing products & photos
         │   ├── ProductsEmptyState.tsx
-        │   ├── BillingSection.tsx    # Subscription status, invoices, payments, plan changes inside dashboard
+        │   ├── BillingSection.tsx    # Subscription status, renewal/expiry dates, payment history, plan changes
         │   ├── CheckoutModal.tsx     # Legacy modal wrapper (full checkout now uses CheckoutPage)
-        │   ├── VisitorChart.tsx      # 7-day / 30-day chart (30-day gated by plan)
-        │   └── QrBusinessCard.tsx    # Printable/downloadable QR card for public store URL
+        │   ├── VisitorChart.tsx      # 7-day / 30-day chart (30-day unlocked on Pro)
+        │   └── QrBusinessCard.tsx    # Public link sharing (Free) + printable/downloadable QR business card (Pro)
         ├── billing/
-        │   ├── PaywallPage.tsx       # Dedicated full-screen upgrade/paywall page when hitting plan limits
+        │   ├── PaywallPage.tsx       # Dedicated full-screen Free -> Pro upgrade/paywall page
         │   └── CheckoutPage.tsx      # Dedicated full-page Flutterwave checkout & return verification screen
         ├── storefront/
         │   └── StorefrontExperience.tsx # Public customer-facing shop (4 templates, cart/WhatsApp inquiry, report)
@@ -103,7 +103,7 @@ Each merchant signs up, receives a unique Store ID (`store-...`) and public stor
             ├── InfoPages.tsx         # Terms, Privacy, Cookies, Acceptable Use, Help pages
             ├── NotFoundPage.tsx
             ├── PaymentBrandIcons.tsx # SVG brand icons (Flutterwave, MTN MoMo, Airtel, M-Pesa, Visa, Mastercard)
-            ├── PlanCardsTriad.tsx    # Reusable Starter / Growth / Business pricing triad
+            ├── PlanCardsTriad.tsx    # Side-by-side Free vs Pro pricing cards + feature comparison table
             ├── ProductImage.tsx      # Safe image renderer with graceful fallback
             ├── ReportSentConfirmation.tsx
             ├── StoreLogo.tsx
@@ -137,9 +137,9 @@ Each merchant signs up, receives a unique Store ID (`store-...`) and public stor
 
 - **Landing Page (`/`):** `MarketingPage` with header navigation, workflow showcase, and CTA to `/signup` or `/pricing`.
 - **Pricing (`/pricing` or `/plans`):** `PricingPage` with Monthly/Yearly toggle, currency switcher (`UGX`, `KES`, `TZS`, `RWF`), and plan cards routing into onboarding or `/checkout`.
-- **Auth & Onboarding (`/login`, `/signup`):** `AuthScreen` handles Google Sign-In (`signInWithPopup`), checks existing store via `subscribeToOwnerStore`, or walks new merchants through a 7-step store creation wizard (`createStoreAtomic` + optional 7-day Growth trial via `billingStartTrial`).
+- **Auth & Onboarding (`/login`, `/signup`):** `AuthScreen` handles Google/Email Sign-In, checks existing store via `subscribeToOwnerStore`, or walks new merchants through a 7-step Free store creation wizard (`createStoreAtomic`).
 - **Owner Dashboard (`experience === 'owner'`):** `OwnerDashboard` manages Overview KPIs, Products (`ProductFormModal` + `addProductAtomic`/`updateProductAtomic`/`deleteProductAtomic`), Store settings (`MyStoreSection`), Analytics, Billing (`BillingSection`), and Account/Safety settings.
-  - **Store ID:** Every store has a permanent `store.id` (e.g. `store-...`), shown in the dashboard sidebar, `MyStoreSection` header/profile tab (with one-click copy), and `ProductFormModal` subtitle.
+  - **Store ID:** Every store has a permanent backend `store.id` (`store-...`) kept strictly internal (never exposed in customer or seller UI).
 - **Paywall & Full-Page Checkout (`/paywall`, `/checkout`):**
   - `PaywallPage` triggers when hitting product limits (`product-limit`), analytics limits (`analytics`), promo features (`promos`), branding, etc.
   - `CheckoutPage` collects country, currency, Mobile Money or Card option, phone number (if MoMo), and auto-renew toggle, calls `billingInitiateCheckout`, redirects to Flutterwave hosted checkout, and verifies `?billing_tx_ref=` / `?transaction_id=` on return via `billingVerifyPayment`.
@@ -164,7 +164,7 @@ All entities are defined in `firebase-blueprint.json` and enforced by `firestore
 | `/stores/{storeId}/analyticsSessions/{sessionId}` | 30-min session deduplication | Denied to clients | Server-only (`trackStoreAnalytics`) |
 | `/stores/{storeId}/notifications/{notifId}` | Low-stock, billing & test alert feed | Store Owner or Admin | Owner / Admin / Server |
 | `/reports/{reportId}` | Customer/merchant safety reports | Reporter or Admin | Signed-in (`create`), Admin (`update`) |
-| `/plans/{planId}` | Plan catalog (`free`, `starter`, `growth`, `business`) | Public | Server-only (`billingSeedPlans` / `billingAdminAction`) |
+| `/plans/{planId}` | Two-plan catalog (`free` = 10 products / UGX 0; `pro` = unlimited `-1` / UGX 20,000 mo or UGX 200,000 yr) | Public | Server-only (`billingSeedPlans` / `billingAdminAction`) |
 | `/subscriptions/{storeId}` | Authoritative store plan, status & `maxProductsLimit` | Store Owner or Admin | Server-only (Cloud Functions) |
 | `/payments/{txRef}` | Payment transaction ledger | Owner or Admin | Server-only |
 | `/invoices/{invoiceId}` | Paid/refunded receipts | Owner or Admin | Server-only |
@@ -188,11 +188,11 @@ Exported from `functions/src/index.ts` (all deployed to `us-central1`):
   - `trackStoreAnalytics` (`onRequest`, rewritten from `/api/analytics/track` in `firebase.json`) — counts deduplicated storefront visits and product views.
 - **Billing & Team Callables (`onCall`):**
   - `billingSeedPlans` — seeds default `plans/{planId}` docs if missing.
-  - `billingStartTrial` — grants a one-time 7-day Growth trial (`trialEligibility/{ownerUid}`).
-  - `billingInitiateCheckout` — creates pending payment record and initializes Flutterwave Standard hosted payment link (`FLUTTERWAVE_SECRET_KEY`).
-  - `billingVerifyPayment` — verifies `transaction_id` / `tx_ref` directly against Flutterwave `/v3/transactions/:id/verify`, activates subscription, and creates invoice.
-  - `billingManageSubscription` — cancel at period end, resume auto-renew, or schedule downgrade.
-  - `billingManageStaff` — invite/revoke staff in `/stores/{storeId}/members/{uid}` (Business plan).
+  - `billingStartTrial` — disabled (`failed-precondition`); Pro activates strictly after verified Flutterwave payment.
+  - `billingInitiateCheckout` — creates pending payment record and initializes Flutterwave Standard hosted payment link (`FLUTTERWAVE_SECRET_KEY`) for Pro (Monthly/Yearly).
+  - `billingVerifyPayment` — verifies `transaction_id` / `tx_ref` directly against Flutterwave `/v3/transactions/:id/verify` (or marks failed if cancelled), activates Pro only on verified `successful` confirmation, and creates invoice.
+  - `billingManageSubscription` — cancel at period end, resume auto-renew, or schedule downgrade to Free.
+  - `billingManageStaff` — invite/revoke staff in `/stores/{storeId}/members/{uid}` (Pro plan).
   - `billingAdminAction` — admin plan editing, manual status/expiry overrides, refunds, and plan sync.
 - **Webhook & Scheduled Jobs:**
   - `flutterwaveWebhook` (`onRequest` POST) — verifies `verif-hash` header against `FLUTTERWAVE_SECRET_HASH` and idempotently processes charges/refunds.
@@ -279,10 +279,12 @@ If you are picking up this project in Codex on your laptop, here is the current 
 
 ### Already Implemented & Verified
 - Full multi-tenant React + Firebase app (`MarketingPage`, `PricingPage`, `PaywallPage`, `CheckoutPage`, `AuthScreen`, `OwnerDashboard`, `MyStoreSection`, `StorefrontExperience`, `AdminDashboard`, `AdminBillingSection`).
-- Store-isolated Firestore rules (`firestore.rules`) with ESLint verification (`npx eslint firestore.rules` clean) and latest rules deployed for atomic product creation (`addProductAtomic`) + store ID visibility.
+- Two-plan pricing & subscription flow (`Free` at UGX 0 forever up to 10 products; `Pro` at UGX 20,000/month or UGX 200,000/year saving UGX 40,000 with unlimited products `-1` sentinel, backend verification, and expiry-enforced entitlements).
+- Store IDs (`store.id`) hidden across merchant and storefront UIs and kept strictly in backend paths/API calls (still visible in Super Admin console).
+- Store-isolated Firestore rules (`firestore.rules`) verified with ESLint (`npx eslint firestore.rules` clean) and deployed for atomic product creation (`addProductAtomic`) + Pro entitlement enforcement.
 - Rectangular two-column `ProductFormModal` with drag-and-drop photo upload + Storage/Data-URL compression fallback.
-- Complete Cloud Functions v2 billing & analytics backend in `functions/src/` (`npm run build` / `tsc` verified).
-- Frontend `tsc --noEmit` and `vite build` pass cleanly.
+- Complete Cloud Functions v2 billing & analytics backend in `functions/src/`.
+- Frontend `tsc --noEmit`, `vite build`, and `billing.test.ts` unit suite pass cleanly.
 
 ### Pending Setup & Tasks To Complete
 1. **Configure & Deploy Cloud Functions (`functions/`):**
@@ -291,11 +293,11 @@ If you are picking up this project in Codex on your laptop, here is the current 
    - Confirm `storage.rules` is deployed (`firebase deploy --only storage`) so product and logo photos upload to Cloud Storage instead of hitting the inline Data URL fallback.
 2. **Connect Flutterwave Webhook & Seed Plans:**
    - Set the deployed `flutterwaveWebhook` URL + secret hash in the Flutterwave Dashboard.
-   - Sign in as an admin/user and invoke `billingSeedPlans` (or open Admin Billing) so `/plans/{free,starter,growth,business}` are populated in Firestore.
+   - Sign in as an admin/user and invoke `billingSeedPlans` (or open Admin Billing) so `/plans/{free,pro}` are populated in Firestore.
 3. **Verify End-to-End Flows in Live/Preview App:**
    - Test creating/editing a product with and without an uploaded image as the store owner (`Add product` → check Firestore `/stores/{storeId}/products/{productId}`).
-   - Test upgrading via `/paywall` → `/checkout` with Flutterwave test credentials and returning to `/?billing_tx_ref=...` for server-side verification.
+   - Test upgrading Free → Pro via `/pricing` or `/paywall` → `/checkout` with Flutterwave Mobile Money / Card test credentials and returning to `/?billing_tx_ref=...` for backend verification.
    - Verify `VITE_ANALYTICS_ENDPOINT` in `.env` / hosting env vars points to the deployed `trackStoreAnalytics` function URL if analytics tracking should be active.
 4. **Security & Testing Hardening:**
-   - Run `firestore.rules.test.ts` with Java + Firebase Emulator (`firebase emulators:exec --only firestore "npx tsx --test firestore.rules.test.ts"`). Keep `firestore.rules.test.ts` synced with the updated `canCreateProductInStore` logic.
+   - Run `firestore.rules.test.ts` with Java + Firebase Emulator (`firebase emulators:exec --only firestore "npx tsx --test firestore.rules.test.ts"`).
    - Review admin email allowlist in `firestore.rules` (`isAdmin()`) and `functions/src/billing/db.ts` before launching to production.

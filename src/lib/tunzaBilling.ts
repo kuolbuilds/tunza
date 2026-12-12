@@ -8,7 +8,7 @@ import {
 } from 'firebase/firestore';
 import { httpsCallable } from 'firebase/functions';
 import { db, functions } from './firebase';
-import { DEFAULT_PLANS } from './billingConfig';
+import { DEFAULT_PLANS, normalizePlanId } from './billingConfig';
 import {
   BillingAuditLogRecord,
   BillingCountryCode,
@@ -27,6 +27,31 @@ import {
   TrialEligibilityRecord,
 } from '../types/tunza';
 
+function normalizeSubRecord(raw: StoreSubscriptionRecord): StoreSubscriptionRecord {
+  return {
+    ...raw,
+    planId: normalizePlanId(raw.planId),
+    effectivePlanId: normalizePlanId(raw.effectivePlanId),
+    scheduledDowngradePlanId: raw.scheduledDowngradePlanId
+      ? normalizePlanId(raw.scheduledDowngradePlanId)
+      : '',
+  };
+}
+
+function normalizePaymentRecord(raw: BillingPaymentRecord): BillingPaymentRecord {
+  return {
+    ...raw,
+    planId: normalizePlanId(raw.planId),
+  };
+}
+
+function normalizeInvoiceRecord(raw: BillingInvoiceRecord): BillingInvoiceRecord {
+  return {
+    ...raw,
+    planId: normalizePlanId(raw.planId),
+  };
+}
+
 export function subscribeToBillingPlans(
   onData: (plansMap: Record<PlanId, BillingPlan>, plansList: BillingPlan[]) => void
 ): Unsubscribe {
@@ -35,14 +60,13 @@ export function subscribeToBillingPlans(
     (snap) => {
       const merged: Record<PlanId, BillingPlan> = {
         free: { ...DEFAULT_PLANS.free },
-        starter: { ...DEFAULT_PLANS.starter },
-        growth: { ...DEFAULT_PLANS.growth },
-        business: { ...DEFAULT_PLANS.business },
+        pro: { ...DEFAULT_PLANS.pro },
       };
 
       for (const docSnap of snap.docs) {
-        const id = docSnap.id as PlanId;
-        if (id in merged) {
+        const rawId = docSnap.id;
+        if (rawId === 'free' || rawId === 'pro') {
+          const id: PlanId = rawId;
           const d = docSnap.data() as Partial<BillingPlan>;
           merged[id] = {
             ...merged[id],
@@ -54,16 +78,14 @@ export function subscribeToBillingPlans(
         }
       }
 
-      const list = (['free', 'starter', 'growth', 'business'] as PlanId[])
+      const list = (['free', 'pro'] as PlanId[])
         .map((id) => merged[id])
         .sort((a, b) => a.sortOrder - b.sortOrder);
 
       onData(merged, list);
     },
     () => {
-      const list = (['free', 'starter', 'growth', 'business'] as PlanId[]).map(
-        (id) => DEFAULT_PLANS[id]
-      );
+      const list = (['free', 'pro'] as PlanId[]).map((id) => DEFAULT_PLANS[id]);
       onData({ ...DEFAULT_PLANS }, list);
     }
   );
@@ -76,7 +98,9 @@ export function subscribeToStoreSubscription(
   return onSnapshot(
     doc(db, 'subscriptions', storeId),
     (snap) => {
-      onData(snap.exists() ? (snap.data() as StoreSubscriptionRecord) : null);
+      onData(
+        snap.exists() ? normalizeSubRecord(snap.data() as StoreSubscriptionRecord) : null
+      );
     },
     () => onData(null)
   );
@@ -117,7 +141,7 @@ export function subscribeToOwnerPayments(
     q,
     (snap) => {
       const rows = snap.docs
-        .map((d) => d.data() as BillingPaymentRecord)
+        .map((d) => normalizePaymentRecord(d.data() as BillingPaymentRecord))
         .sort((a, b) => (b.verifiedAtMs || 0) - (a.verifiedAtMs || 0));
       onData(rows);
     },
@@ -134,7 +158,7 @@ export function subscribeToOwnerInvoices(
     q,
     (snap) => {
       const rows = snap.docs
-        .map((d) => d.data() as BillingInvoiceRecord)
+        .map((d) => normalizeInvoiceRecord(d.data() as BillingInvoiceRecord))
         .sort((a, b) => (b.issuedAtMs || 0) - (a.issuedAtMs || 0));
       onData(rows);
     },
@@ -171,7 +195,7 @@ export function subscribeToAdminBillingOverview(callbacks: {
     collection(db, 'subscriptions'),
     (snap) => {
       callbacks.onSubscriptions(
-        snap.docs.map((d) => d.data() as StoreSubscriptionRecord)
+        snap.docs.map((d) => normalizeSubRecord(d.data() as StoreSubscriptionRecord))
       );
     },
     () => callbacks.onSubscriptions([])
@@ -181,7 +205,7 @@ export function subscribeToAdminBillingOverview(callbacks: {
     collection(db, 'payments'),
     (snap) => {
       const rows = snap.docs
-        .map((d) => d.data() as BillingPaymentRecord)
+        .map((d) => normalizePaymentRecord(d.data() as BillingPaymentRecord))
         .sort((a, b) => (b.verifiedAtMs || 0) - (a.verifiedAtMs || 0));
       callbacks.onPayments(rows);
     },
@@ -192,7 +216,7 @@ export function subscribeToAdminBillingOverview(callbacks: {
     collection(db, 'invoices'),
     (snap) => {
       const rows = snap.docs
-        .map((d) => d.data() as BillingInvoiceRecord)
+        .map((d) => normalizeInvoiceRecord(d.data() as BillingInvoiceRecord))
         .sort((a, b) => (b.issuedAtMs || 0) - (a.issuedAtMs || 0));
       callbacks.onInvoices(rows);
     },
@@ -240,18 +264,6 @@ export async function seedBillingPlansRemote(): Promise<void> {
   await fn({});
 }
 
-export async function startStoreFreeTrialRemote(storeId: string): Promise<{
-  ok: boolean;
-  trialEndsAtMs: number;
-}> {
-  const fn = httpsCallable<
-    { storeId: string },
-    { ok: boolean; trialEndsAtMs: number }
-  >(functions, 'billingStartTrial');
-  const res = await fn({ storeId });
-  return res.data;
-}
-
 export async function initiateBillingCheckoutRemote(input: {
   storeId: string;
   planId: Exclude<PlanId, 'free'>;
@@ -262,12 +274,18 @@ export async function initiateBillingCheckoutRemote(input: {
   autoRenewRequested: boolean;
   phoneNumber?: string;
   redirectUrl: string;
+  idempotencyKey?: string;
+  replacePending?: boolean;
 }): Promise<{
   ok: boolean;
   txRef: string;
   checkoutUrl: string;
   amount: number;
   currency: BillingCurrencyCode;
+  planId?: PlanId;
+  interval?: BillingInterval;
+  expiresAtMs?: number;
+  deduplicated?: boolean;
 }> {
   const fn = httpsCallable<
     typeof input,
@@ -277,6 +295,10 @@ export async function initiateBillingCheckoutRemote(input: {
       checkoutUrl: string;
       amount: number;
       currency: BillingCurrencyCode;
+      planId?: PlanId;
+      interval?: BillingInterval;
+      expiresAtMs?: number;
+      deduplicated?: boolean;
     }
   >(functions, 'billingInitiateCheckout');
   const res = await fn(input);
@@ -286,19 +308,26 @@ export async function initiateBillingCheckoutRemote(input: {
 export async function verifyBillingPaymentRemote(input: {
   txRef?: string;
   transactionId?: string;
+  cancelled?: boolean;
 }): Promise<{
-  status: 'successful' | 'failed' | 'pending';
+  status: 'successful' | 'failed' | 'cancelled' | 'pending' | 'expired';
   txRef: string;
   planId?: PlanId;
+  interval?: BillingInterval;
+  currentPeriodEndMs?: number;
+  expiresAtMs?: number;
   deduplicated?: boolean;
   message?: string;
 }> {
   const fn = httpsCallable<
     typeof input,
     {
-      status: 'successful' | 'failed' | 'pending';
+      status: 'successful' | 'failed' | 'cancelled' | 'pending' | 'expired';
       txRef: string;
       planId?: PlanId;
+      interval?: BillingInterval;
+      currentPeriodEndMs?: number;
+      expiresAtMs?: number;
       deduplicated?: boolean;
       message?: string;
     }

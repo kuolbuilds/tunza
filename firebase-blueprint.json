@@ -67,8 +67,14 @@
         "phone": { "type": "string", "maxLength": 32 },
         "email": { "type": "string", "maxLength": 160 },
         "country": { "type": "string", "maxLength": 80 },
+        "city": { "type": "string", "maxLength": 80 },
+        "address": { "type": "string", "maxLength": 200 },
         "location": { "type": "string", "minLength": 1, "maxLength": 160 },
         "currency": { "type": "string", "enum": ["UGX", "KES", "TZS", "RWF", "SSP", "USD"] },
+        "operatingHours": { "type": "string", "maxLength": 120 },
+        "socialFacebook": { "type": "string", "maxLength": 200 },
+        "socialInstagram": { "type": "string", "maxLength": 200 },
+        "socialTiktok": { "type": "string", "maxLength": 200 },
         "published": { "type": "boolean" },
         "status": { "type": "string", "enum": ["Active", "Pending", "Suspended"] },
         "suspendedUntilMs": { "type": "number" },
@@ -83,6 +89,9 @@
         "customCategories": { "type": "array" },
         "customDomain": { "type": "string", "maxLength": 120 },
         "customDomainStatus": { "type": "string", "enum": ["none", "pending_verification", "verified"] },
+        "customDomainVerificationToken": { "type": "string", "maxLength": 64 },
+        "customDomainLastCheckedAtMs": { "type": "number" },
+        "customDomainVerificationError": { "type": "string", "maxLength": 240 },
         "accentColor": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
         "backgroundColor": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
         "textColor": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
@@ -131,7 +140,7 @@
     },
     "StoreMember": {
       "title": "StoreMember",
-      "description": "Staff membership record for Business plan multi-user store management.",
+      "description": "Staff membership record for Pro plan multi-user store management.",
       "type": "object",
       "properties": {
         "uid": { "type": "string", "maxLength": 128 },
@@ -245,7 +254,7 @@
       "description": "Admin-configurable subscription plan tiers, limits, and country/currency prices.",
       "type": "object",
       "properties": {
-        "id": { "type": "string", "enum": ["free", "starter", "growth", "business"] },
+        "id": { "type": "string", "enum": ["free", "pro"] },
         "name": { "type": "string", "maxLength": 60 },
         "tagline": { "type": "string", "maxLength": 180 },
         "sortOrder": { "type": "number" },
@@ -275,8 +284,8 @@
       "properties": {
         "storeId": { "type": "string", "maxLength": 128 },
         "ownerUid": { "type": "string", "maxLength": 128 },
-        "planId": { "type": "string", "enum": ["free", "starter", "growth", "business"] },
-        "effectivePlanId": { "type": "string", "enum": ["free", "starter", "growth", "business"] },
+        "planId": { "type": "string", "enum": ["free", "pro"] },
+        "effectivePlanId": { "type": "string", "enum": ["free", "pro"] },
         "status": {
           "type": "string",
           "enum": ["trialing", "active", "pending", "past_due", "grace_period", "canceled", "expired", "suspended"]
@@ -311,10 +320,13 @@
         "currency": { "type": "string" },
         "amount": { "type": "number" },
         "paymentMethod": { "type": "string" },
-        "status": { "type": "string", "enum": ["pending", "successful", "failed", "refunded", "partially_refunded"] },
+        "phoneNumber": { "type": "string" },
+        "expiresAtMs": { "type": "number" },
+        "status": { "type": "string", "enum": ["pending", "successful", "failed", "cancelled", "expired", "refunded", "partially_refunded"] },
         "provider": { "type": "string" },
         "flutterwaveTxId": { "type": "string" },
         "flwRef": { "type": "string" },
+        "createdAtMs": { "type": "number" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -398,6 +410,19 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "adminUid", "adminEmail", "action", "targetId", "reason", "createdAt"]
+    },
+    "CustomDomainMapping": {
+      "title": "CustomDomainMapping",
+      "description": "Server-verified custom domain to storeId routing record.",
+      "type": "object",
+      "properties": {
+        "domain": { "type": "string", "maxLength": 120 },
+        "storeId": { "type": "string", "maxLength": 128 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "verified": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["domain", "storeId", "ownerUid", "verified", "updatedAt"]
     }
   },
   "firestore": {
@@ -408,6 +433,10 @@
     "/handles/{handle}": {
       "schema": { "$ref": "#/entities/StoreHandle" },
       "description": "Public slug-to-storeId lookup."
+    },
+    "/customDomains/{domain}": {
+      "schema": { "$ref": "#/entities/CustomDomainMapping" },
+      "description": "Verified custom domain hostname routing lookup."
     },
     "/stores/{storeId}": {
       "schema": { "$ref": "#/entities/Store" },

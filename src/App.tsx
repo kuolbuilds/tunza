@@ -8,24 +8,13 @@ import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { Loader2 } from 'lucide-react';
 import { User, onAuthStateChanged, signOut } from 'firebase/auth';
 import {
-  BillingCountryCode,
-  BillingCustomerRecord,
-  BillingInterval,
-  BillingInvoiceRecord,
-  BillingPaymentRecord,
-  BillingPlan,
   ExperienceMode,
   InfoPageId,
   OwnerAccount,
-  PaywallReason,
-  PlanId,
   Product,
-  StoreMemberRecord,
   StoreNotificationRecord,
   StoreProfile,
-  StoreSubscriptionRecord,
   StoreTemplateId,
-  TrialEligibilityRecord,
   VisitorSeries,
 } from './types/tunza';
 import {
@@ -33,17 +22,6 @@ import {
   EMPTY_STORE_PROFILE,
   EMPTY_VISITOR_SERIES,
 } from './data/mockData';
-import { DEFAULT_PLANS, resolveStoreEntitlements } from './lib/billingConfig';
-import {
-  subscribeToBillingCustomer,
-  subscribeToBillingPlans,
-  subscribeToOwnerInvoices,
-  subscribeToOwnerPayments,
-  subscribeToStoreMembers,
-  subscribeToStoreSubscription,
-  subscribeToTrialEligibility,
-  verifyBillingPaymentRemote,
-} from './lib/tunzaBilling';
 import { auth } from './lib/firebase';
 import {
   addProductAtomic,
@@ -52,6 +30,7 @@ import {
   deleteProductAtomic,
   ensureUserProfile,
   subscribeToOwnerStore,
+  subscribeToPublicStoreByCustomDomain,
   subscribeToPublicStoreByHandle,
   subscribeToStoreDailyStats,
   subscribeToStoreNotifications,
@@ -68,23 +47,18 @@ import {
 } from './lib/analytics';
 import {
   clearOnboardingDraft,
+  extractCustomDomainFromLocation,
   extractStoreHandleFromLocation,
 } from './utils/storage';
 import { isEffectivelySuspended } from './utils/suspension';
 import { MarketingPage } from './components/marketing/MarketingPage';
-import { PricingPage } from './components/marketing/PricingPage';
 import { StorefrontExperience } from './components/storefront/StorefrontExperience';
-import { OwnerDashboard, OwnerTab } from './components/owner/OwnerDashboard';
+import { OwnerDashboard } from './components/owner/OwnerDashboard';
 import { AdminDashboard } from './components/admin/AdminDashboard';
 import { AuthScreen } from './components/auth/AuthScreen';
 import { SuspendedScreen } from './components/common/SuspendedScreen';
 import { InfoPages } from './components/common/InfoPages';
 import { NotFoundPage } from './components/common/NotFoundPage';
-import { PaywallPage } from './components/billing/PaywallPage';
-import {
-  CheckoutPage,
-  CheckoutReturnNotice,
-} from './components/billing/CheckoutPage';
 
 const INFO_PAGE_TITLES: Record<InfoPageId, string> = {
   terms: 'Terms of Service — Tunza.shop',
@@ -94,13 +68,16 @@ const INFO_PAGE_TITLES: Record<InfoPageId, string> = {
   help: 'Help & Support — Tunza.shop',
 };
 
-function resolveRouteFromLocation(directStoreHandle: string | null): {
+function resolveRouteFromLocation(
+  directStoreHandle: string | null,
+  directCustomDomain: string | null = null
+): {
   mode: ExperienceMode;
   authMode: 'login' | 'signup';
   infoPage: InfoPageId;
   attemptedPath: string;
 } {
-  if (directStoreHandle) {
+  if (directStoreHandle || directCustomDomain) {
     return {
       mode: 'storefront',
       authMode: 'signup',
@@ -140,24 +117,15 @@ function resolveRouteFromLocation(directStoreHandle: string | null): {
     }
 
     const pageParam = params.get('page')?.toLowerCase();
-    if (pathname === '/pricing' || pathname === '/plans' || pageParam === 'pricing') {
-      return {
-        mode: 'pricing',
-        authMode: 'signup',
-        infoPage: 'terms',
-        attemptedPath: rawPath,
-      };
-    }
-    if (pathname === '/paywall' || pathname === '/upgrade' || pageParam === 'paywall') {
-      return {
-        mode: 'paywall',
-        authMode: 'signup',
-        infoPage: 'terms',
-        attemptedPath: rawPath,
-      };
-    }
     if (
+      pathname === '/pricing' ||
+      pathname === '/plans' ||
+      pathname === '/paywall' ||
+      pathname === '/upgrade' ||
       pathname === '/checkout' ||
+      pathname === '/checkout/success' ||
+      pageParam === 'pricing' ||
+      pageParam === 'paywall' ||
       pageParam === 'checkout' ||
       Boolean(
         params.get('billing_tx_ref') ||
@@ -166,10 +134,10 @@ function resolveRouteFromLocation(directStoreHandle: string | null): {
       )
     ) {
       return {
-        mode: 'checkout',
+        mode: 'marketing',
         authMode: 'signup',
         infoPage: 'terms',
-        attemptedPath: rawPath,
+        attemptedPath: '/',
       };
     }
     if (pathname === '/terms' || pageParam === 'terms') {
@@ -249,7 +217,16 @@ function isValidTemplate(val: string | null): val is StoreTemplateId {
 
 export default function App() {
   const directStoreHandle = extractStoreHandleFromLocation();
-  const initialRoute = resolveRouteFromLocation(directStoreHandle);
+  const directCustomDomain = directStoreHandle
+    ? null
+    : extractCustomDomainFromLocation();
+  const isDirectPublicStorefront = Boolean(
+    directStoreHandle || directCustomDomain
+  );
+  const initialRoute = resolveRouteFromLocation(
+    directStoreHandle,
+    directCustomDomain
+  );
 
   const [authReady, setAuthReady] = useState(false);
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
@@ -275,49 +252,18 @@ export default function App() {
   );
 
   const [publicLoading, setPublicLoading] = useState<boolean>(
-    Boolean(directStoreHandle)
+    isDirectPublicStorefront
   );
   const [publicError, setPublicError] = useState<string>('');
   const [ownerLoaded, setOwnerLoaded] = useState(false);
   const [trackedVisitStoreId, setTrackedVisitStoreId] = useState<string>('');
 
-  // Billing state
-  const [plansMap, setPlansMap] = useState<Record<PlanId, BillingPlan>>(DEFAULT_PLANS);
-  const [plansList, setPlansList] = useState<BillingPlan[]>(() =>
-    (['free', 'starter', 'growth', 'business'] as PlanId[]).map((id) => DEFAULT_PLANS[id])
-  );
-  const [subscription, setSubscription] = useState<StoreSubscriptionRecord | null>(null);
-  const [trialEligibility, setTrialEligibility] = useState<TrialEligibilityRecord | null>(null);
-  const [billingCustomer, setBillingCustomer] = useState<BillingCustomerRecord | null>(null);
-  const [payments, setPayments] = useState<BillingPaymentRecord[]>([]);
-  const [invoices, setInvoices] = useState<BillingInvoiceRecord[]>([]);
-  const [members, setMembers] = useState<StoreMemberRecord[]>([]);
-  const [initialOwnerTab, setInitialOwnerTab] = useState<OwnerTab>('overview');
-  const [paywallReason, setPaywallReason] = useState<PaywallReason>('general');
-  const [checkoutDraft, setCheckoutDraft] = useState<{
-    planId: Exclude<PlanId, 'free'>;
-    interval: BillingInterval;
-    country?: BillingCountryCode;
-  }>({
-    planId: 'growth',
-    interval: 'monthly',
-  });
-  const [checkoutReturnNotice, setCheckoutReturnNotice] =
-    useState<CheckoutReturnNotice | null>(null);
-  const [pendingVerifyParams, setPendingVerifyParams] = useState<{
-    txRef?: string;
-    transactionId?: string;
-  } | null>(null);
-  const [verifyStatusNotice, setVerifyStatusNotice] = useState<{
-    type: 'success' | 'pending' | 'error';
-    message: string;
-  } | null>(null);
-
   // Handle browser back/forward history updates
   useEffect(() => {
     const handlePopState = () => {
       const nextDirect = extractStoreHandleFromLocation();
-      const resolved = resolveRouteFromLocation(nextDirect);
+      const nextDomain = nextDirect ? null : extractCustomDomainFromLocation();
+      const resolved = resolveRouteFromLocation(nextDirect, nextDomain);
       setExperience(resolved.mode);
       setAuthMode(resolved.authMode);
       setActiveInfoPage(resolved.infoPage);
@@ -326,6 +272,34 @@ export default function App() {
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
   }, []);
+
+  // Clean removed pricing/checkout paths in address bar to '/'
+  useEffect(() => {
+    if (typeof window === 'undefined' || isDirectPublicStorefront) return;
+    const params = new URLSearchParams(window.location.search);
+    const rawPath = window.location.pathname || '/';
+    const pathname =
+      rawPath.length > 1 ? rawPath.replace(/\/+$/, '').toLowerCase() : '/';
+    const pageParam = params.get('page')?.toLowerCase();
+    const isRemovedBillingRoute =
+      pathname === '/pricing' ||
+      pathname === '/plans' ||
+      pathname === '/paywall' ||
+      pathname === '/upgrade' ||
+      pathname === '/checkout' ||
+      pathname === '/checkout/success' ||
+      pageParam === 'pricing' ||
+      pageParam === 'paywall' ||
+      pageParam === 'checkout' ||
+      Boolean(
+        params.get('billing_tx_ref') ||
+          params.get('tx_ref') ||
+          params.get('transaction_id')
+      );
+    if (isRemovedBillingRoute) {
+      window.history.replaceState({}, '', '/');
+    }
+  }, [isDirectPublicStorefront]);
 
   // Firebase Auth listener
   useEffect(() => {
@@ -338,19 +312,13 @@ export default function App() {
 
   // Ensure Firestore user doc and subscribe to owner profile + store
   useEffect(() => {
-    if (directStoreHandle) return;
+    if (isDirectPublicStorefront) return;
     if (!firebaseUser) {
       setAccount(EMPTY_ACCOUNT);
       setStore(EMPTY_STORE_PROFILE);
       setProducts([]);
       setVisitorSeries(EMPTY_VISITOR_SERIES);
       setNotifications([]);
-      setSubscription(null);
-      setTrialEligibility(null);
-      setBillingCustomer(null);
-      setPayments([]);
-      setInvoices([]);
-      setMembers([]);
       setOwnerLoaded(false);
       return;
     }
@@ -359,8 +327,6 @@ export default function App() {
     setProducts([]);
     setVisitorSeries(EMPTY_VISITOR_SERIES);
     setNotifications([]);
-    setSubscription(null);
-    setMembers([]);
     setOwnerLoaded(false);
 
     let active = true;
@@ -391,44 +357,42 @@ export default function App() {
       unsubUser();
       unsubStore();
     };
-  }, [directStoreHandle, firebaseUser]);
+  }, [isDirectPublicStorefront, firebaseUser]);
 
   // Auto-restore owner account if timed suspension has elapsed
   useEffect(() => {
-    if (directStoreHandle || !firebaseUser) return;
+    if (isDirectPublicStorefront || !firebaseUser) return;
     if (
       account.status === 'Suspended' &&
       !isEffectivelySuspended(account.status, account.suspendedUntilMs)
     ) {
       autoRestoreExpiredUserIfNeeded(firebaseUser.uid, account);
     }
-  }, [directStoreHandle, firebaseUser, account]);
+  }, [isDirectPublicStorefront, firebaseUser, account]);
 
   // Auto-restore owner store if timed suspension has elapsed
   useEffect(() => {
-    if (directStoreHandle || !firebaseUser || !store.id) return;
+    if (isDirectPublicStorefront || !firebaseUser || !store.id) return;
     if (
       store.status === 'Suspended' &&
       !isEffectivelySuspended(store.status, store.suspendedUntilMs)
     ) {
       autoRestoreExpiredStoreIfNeeded(store.id, store);
     }
-  }, [directStoreHandle, firebaseUser, store]);
+  }, [isDirectPublicStorefront, firebaseUser, store]);
 
-  // Subscribe to owner products, daily stats, notifications, and billing once store exists
+  // Subscribe to owner products, daily stats, and notifications once store exists
   useEffect(() => {
     if (
-      directStoreHandle ||
+      isDirectPublicStorefront ||
       !firebaseUser ||
       !store.id ||
       (store.ownerUid && store.ownerUid !== firebaseUser.uid)
     ) {
-      if (!directStoreHandle) {
+      if (!isDirectPublicStorefront) {
         setProducts([]);
         setVisitorSeries(EMPTY_VISITOR_SERIES);
         setNotifications([]);
-        setSubscription(null);
-        setMembers([]);
       }
       return;
     }
@@ -452,133 +416,20 @@ export default function App() {
       firebaseUser.uid,
       setNotifications
     );
-    const unsubPlans = subscribeToBillingPlans((map, list) => {
-      setPlansMap(map);
-      setPlansList(list);
-    });
-    const unsubSub = subscribeToStoreSubscription(store.id, setSubscription);
-    const unsubTrial = subscribeToTrialEligibility(firebaseUser.uid, setTrialEligibility);
-    const unsubCustomer = subscribeToBillingCustomer(firebaseUser.uid, setBillingCustomer);
-    const unsubPayments = subscribeToOwnerPayments(firebaseUser.uid, setPayments);
-    const unsubInvoices = subscribeToOwnerInvoices(firebaseUser.uid, setInvoices);
-    const unsubMembers = subscribeToStoreMembers(store.id, firebaseUser.uid, setMembers);
 
     return () => {
       unsubProducts();
       unsubStats();
       unsubNotifs();
-      unsubPlans();
-      unsubSub();
-      unsubTrial();
-      unsubCustomer();
-      unsubPayments();
-      unsubInvoices();
-      unsubMembers();
     };
-  }, [directStoreHandle, firebaseUser, store.id, store.ownerUid]);
-
-  const runPaymentVerification = (
-    txRef?: string,
-    transactionId?: string,
-    isCancelled?: () => boolean
-  ) => {
-    setCheckoutReturnNotice({
-      type: 'pending',
-      message: 'Verifying your payment directly with Flutterwave...',
-      txRef: txRef || undefined,
-    });
-    setVerifyStatusNotice({
-      type: 'pending',
-      message: 'Verifying your payment directly with Flutterwave...',
-    });
-
-    verifyBillingPaymentRemote({
-      txRef: txRef || undefined,
-      transactionId: transactionId || undefined,
-    })
-      .then((res) => {
-        if (isCancelled?.()) return;
-        if (res.status === 'successful') {
-          const msg =
-            res.message ||
-            'Payment verified and your subscription plan is now active.';
-          setCheckoutReturnNotice({
-            type: 'success',
-            message: msg,
-            txRef: res.txRef || txRef || undefined,
-            planId: res.planId,
-          });
-          setVerifyStatusNotice({ type: 'success', message: msg });
-        } else if (res.status === 'pending') {
-          const msg =
-            res.message ||
-            'Payment is still pending confirmation from your payment provider. Your plan updates automatically once confirmed.';
-          setCheckoutReturnNotice({
-            type: 'pending',
-            message: msg,
-            txRef: res.txRef || txRef || undefined,
-          });
-          setVerifyStatusNotice({ type: 'pending', message: msg });
-        } else {
-          const msg =
-            res.message ||
-            'Payment could not be completed. No subscription changes were made.';
-          setCheckoutReturnNotice({
-            type: 'error',
-            message: msg,
-            txRef: res.txRef || txRef || undefined,
-          });
-          setVerifyStatusNotice({ type: 'error', message: msg });
-        }
-      })
-      .catch((err) => {
-        if (isCancelled?.()) return;
-        const msg =
-          err instanceof Error
-            ? err.message
-            : 'Could not verify payment status. Check payment history in Billing.';
-        setCheckoutReturnNotice({
-          type: 'error',
-          message: msg,
-          txRef: txRef || undefined,
-        });
-        setVerifyStatusNotice({ type: 'error', message: msg });
-      });
-  };
-
-  // Verify Flutterwave checkout return parameters server-side when owner loads
-  useEffect(() => {
-    if (directStoreHandle || !authReady || !firebaseUser || !store.id) return;
-    if (typeof window === 'undefined') return;
-    const params = new URLSearchParams(window.location.search);
-    const txRef = params.get('billing_tx_ref') || params.get('tx_ref') || '';
-    const transactionId = params.get('transaction_id') || '';
-    if (!txRef && !transactionId) return;
-
-    setPendingVerifyParams({
-      txRef: txRef || undefined,
-      transactionId: transactionId || undefined,
-    });
-    setExperience('checkout');
-    window.history.replaceState({}, '', '/checkout');
-
-    let cancelled = false;
-    runPaymentVerification(txRef, transactionId, () => cancelled);
-
-    return () => {
-      cancelled = true;
-    };
-  }, [authReady, directStoreHandle, firebaseUser, store.id]);
+  }, [isDirectPublicStorefront, firebaseUser, store.id, store.ownerUid]);
 
   // Auto-route between auth / onboarding / owner dashboard based on live store state
   useEffect(() => {
-    if (!authReady || directStoreHandle) return;
+    if (!authReady || isDirectPublicStorefront) return;
     if (
       experience === 'admin' ||
       experience === 'marketing' ||
-      experience === 'pricing' ||
-      experience === 'paywall' ||
-      experience === 'checkout' ||
       experience === 'info' ||
       experience === 'not-found'
     ) {
@@ -599,19 +450,19 @@ export default function App() {
         setExperience('auth');
       }
     }
-  }, [authReady, directStoreHandle, experience, firebaseUser, ownerLoaded, store.id]);
+  }, [authReady, isDirectPublicStorefront, experience, firebaseUser, ownerLoaded, store.id]);
 
-  // Public storefront subscription (real-time Firestore)
+  // Public storefront subscription (real-time Firestore by subdomain/query handle or verified custom domain)
   useEffect(() => {
-    if (!directStoreHandle) return;
+    if (!directStoreHandle && !directCustomDomain) return;
 
     const params = new URLSearchParams(window.location.search);
     const templateParam = params.get('template');
 
     setPublicLoading(true);
     setPublicError('');
-    const unsub = subscribeToPublicStoreByHandle(directStoreHandle, {
-      onStore: (publicStore) => {
+    const callbacks = {
+      onStore: (publicStore: StoreProfile) => {
         setStore(publicStore);
         setStorefrontTemplate(
           isValidTemplate(templateParam) ? templateParam : publicStore.template
@@ -619,19 +470,23 @@ export default function App() {
         setPublicError('');
         setPublicLoading(false);
       },
-      onProducts: (publicProducts) => {
+      onProducts: (publicProducts: Product[]) => {
         setProducts(publicProducts);
       },
-      onError: (msg) => {
+      onError: (msg: string) => {
         setPublicError(msg);
         setPublicLoading(false);
       },
-    });
+    };
+
+    const unsub = directStoreHandle
+      ? subscribeToPublicStoreByHandle(directStoreHandle, callbacks)
+      : subscribeToPublicStoreByCustomDomain(directCustomDomain as string, callbacks);
 
     return () => {
       unsub();
     };
-  }, [directStoreHandle]);
+  }, [directStoreHandle, directCustomDomain]);
 
   // Record a session-deduplicated visit when analytics is configured
   useEffect(() => {
@@ -663,12 +518,13 @@ export default function App() {
   useEffect(() => {
     if (experience === 'storefront' && !publicError && store.name) {
       document.title = store.seoTitle || `${store.name} — Tunza.shop`;
-    } else if (experience === 'pricing') {
-      document.title = 'Pricing — Tunza.shop';
-    } else if (experience === 'paywall') {
-      document.title = 'Upgrade Plan — Tunza.shop';
-    } else if (experience === 'checkout') {
-      document.title = 'Checkout — Tunza.shop';
+      const metaDesc = document.querySelector('meta[name="description"]');
+      if (metaDesc && (store.seoDescription || store.description)) {
+        metaDesc.setAttribute(
+          'content',
+          store.seoDescription || store.description
+        );
+      }
     } else if (experience === 'info') {
       document.title = INFO_PAGE_TITLES[activeInfoPage];
     } else if (experience === 'not-found') {
@@ -676,7 +532,15 @@ export default function App() {
     } else {
       document.title = 'Tunza.shop — Minimalist Online Storefronts';
     }
-  }, [activeInfoPage, experience, publicError, store.name, store.seoTitle]);
+  }, [
+    activeInfoPage,
+    experience,
+    publicError,
+    store.description,
+    store.name,
+    store.seoDescription,
+    store.seoTitle,
+  ]);
 
   const navigateHome = (sectionId?: string) => {
     if (
@@ -710,82 +574,6 @@ export default function App() {
     }
     setActiveInfoPage(page);
     setExperience('info');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
-
-  const openPricingPage = () => {
-    if (
-      typeof window !== 'undefined' &&
-      (window.location.pathname !== '/pricing' || window.location.search)
-    ) {
-      window.history.pushState({}, '', '/pricing');
-    }
-    setAttemptedPath('/pricing');
-    setExperience('pricing');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
-
-  const openPaywallPage = (reason: PaywallReason = 'general') => {
-    if (
-      typeof window !== 'undefined' &&
-      (window.location.pathname !== '/paywall' || window.location.search)
-    ) {
-      window.history.pushState({}, '', '/paywall');
-    }
-    setPaywallReason(reason);
-    setAttemptedPath('/paywall');
-    setExperience('paywall');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
-
-  const handleClosePaywall = () => {
-    if (
-      typeof window !== 'undefined' &&
-      (window.location.pathname !== '/' || window.location.search)
-    ) {
-      window.history.pushState({}, '', '/');
-    }
-    if (firebaseUser && store.id) {
-      setExperience('owner');
-    } else {
-      setExperience('marketing');
-    }
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
-
-  const openCheckoutPage = (opts: {
-    planId: Exclude<PlanId, 'free'>;
-    interval: BillingInterval;
-    country: BillingCountryCode;
-  }) => {
-    if (
-      typeof window !== 'undefined' &&
-      (window.location.pathname !== '/checkout' || window.location.search)
-    ) {
-      window.history.pushState({}, '', '/checkout');
-    }
-    setCheckoutDraft(opts);
-    setCheckoutReturnNotice(null);
-    setPendingVerifyParams(null);
-    setAttemptedPath('/checkout');
-    setExperience('checkout');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
-
-  const handleBackFromCheckout = () => {
-    if (
-      typeof window !== 'undefined' &&
-      (window.location.pathname !== '/' || window.location.search)
-    ) {
-      window.history.pushState({}, '', '/');
-    }
-    setCheckoutReturnNotice(null);
-    if (firebaseUser && store.id) {
-      setInitialOwnerTab('billing');
-      setExperience('owner');
-    } else {
-      setExperience('pricing');
-    }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -907,16 +695,6 @@ export default function App() {
     setProducts([]);
     setVisitorSeries(EMPTY_VISITOR_SERIES);
     setNotifications([]);
-    setSubscription(null);
-    setTrialEligibility(null);
-    setBillingCustomer(null);
-    setPayments([]);
-    setInvoices([]);
-    setMembers([]);
-    setInitialOwnerTab('overview');
-    setVerifyStatusNotice(null);
-    setCheckoutReturnNotice(null);
-    setPendingVerifyParams(null);
     navigateHome();
   };
 
@@ -1016,109 +794,6 @@ export default function App() {
               <MarketingPage
                 onOpenAuth={handleOpenAuth}
                 onOpenInfo={openInfoPage}
-                onOpenPricing={openPricingPage}
-              />
-            </motion.div>
-          )}
-
-          {experience === 'pricing' && (
-            <motion.div
-              key="pricing"
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-            >
-              <PricingPage
-                onBackHome={(sectionId) => navigateHome(sectionId)}
-                onOpenAuth={handleOpenAuth}
-                onOpenInfo={openInfoPage}
-                onOpenCheckout={
-                  firebaseUser && store.id ? openCheckoutPage : undefined
-                }
-              />
-            </motion.div>
-          )}
-
-          {experience === 'paywall' && (
-            <motion.div
-              key="paywall"
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-            >
-              {(() => {
-                const { effectivePlanId, entitlements } = resolveStoreEntitlements(
-                  subscription,
-                  plansMap
-                );
-                return (
-                  <PaywallPage
-                    reason={paywallReason}
-                    isAuthenticated={Boolean(firebaseUser)}
-                    store={firebaseUser && store.id ? store : null}
-                    plansList={plansList}
-                    subscription={subscription}
-                    effectivePlanId={effectivePlanId}
-                    entitlements={entitlements}
-                    trialEligibility={trialEligibility}
-                    onClose={handleClosePaywall}
-                    onOpenAuth={handleOpenAuth}
-                    onOpenCheckout={openCheckoutPage}
-                  />
-                );
-              })()}
-            </motion.div>
-          )}
-
-          {experience === 'checkout' && (
-            <motion.div
-              key="checkout"
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-            >
-              <CheckoutPage
-                isAuthenticated={Boolean(firebaseUser)}
-                store={firebaseUser && store.id ? store : null}
-                ownerEmail={
-                  store.email || account.email || firebaseUser?.email || ''
-                }
-                plansList={plansList}
-                initialPlanId={checkoutDraft.planId}
-                initialInterval={checkoutDraft.interval}
-                initialCountry={checkoutDraft.country}
-                returnNotice={checkoutReturnNotice}
-                onRetryVerify={
-                  pendingVerifyParams
-                    ? () =>
-                        runPaymentVerification(
-                          pendingVerifyParams.txRef,
-                          pendingVerifyParams.transactionId
-                        )
-                    : undefined
-                }
-                onDismissNotice={() => setCheckoutReturnNotice(null)}
-                onBack={handleBackFromCheckout}
-                onOpenAuth={handleOpenAuth}
-                onOpenBillingHistory={
-                  firebaseUser && store.id
-                    ? () => {
-                        if (
-                          typeof window !== 'undefined' &&
-                          (window.location.pathname !== '/' || window.location.search)
-                        ) {
-                          window.history.pushState({}, '', '/');
-                        }
-                        setCheckoutReturnNotice(null);
-                        setInitialOwnerTab('billing');
-                        setExperience('owner');
-                        window.scrollTo({ top: 0, behavior: 'smooth' });
-                      }
-                    : undefined
-                }
               />
             </motion.div>
           )}
@@ -1182,7 +857,7 @@ export default function App() {
 
           {experience === 'storefront' && (
             <motion.div
-              key={`storefront-${store.handle || directStoreHandle}`}
+              key={`storefront-${store.handle || directStoreHandle || directCustomDomain}`}
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
@@ -1195,7 +870,11 @@ export default function App() {
                 </div>
               ) : publicError ? (
                 <NotFoundPage
-                  attemptedPath={`/?store=${directStoreHandle || ''}`}
+                  attemptedPath={
+                    directCustomDomain
+                      ? directCustomDomain
+                      : `/?store=${directStoreHandle || ''}`
+                  }
                   onGoHome={navigateHome}
                   onOpenAuth={handleOpenAuth}
                   onOpenInfo={openInfoPage}
@@ -1230,23 +909,11 @@ export default function App() {
                 visitorsCount={store.visitorsCount ?? 0}
                 visitorSeries={visitorSeries}
                 notifications={notifications}
-                plansList={plansList}
-                plansMap={plansMap}
-                subscription={subscription}
-                trialEligibility={trialEligibility}
-                billingCustomer={billingCustomer}
-                payments={payments}
-                invoices={invoices}
-                members={members}
-                initialTab={initialOwnerTab}
-                verifyStatusNotice={verifyStatusNotice}
                 onUpdateStore={handleUpdateStore}
                 onUpdateAccount={handleUpdateAccount}
                 onAddProduct={handleAddProduct}
                 onUpdateProduct={handleUpdateProduct}
                 onDeleteProduct={handleDeleteProduct}
-                onOpenPaywall={openPaywallPage}
-                onOpenCheckout={openCheckoutPage}
                 onSignOut={handleSignOutOwner}
               />
             </motion.div>

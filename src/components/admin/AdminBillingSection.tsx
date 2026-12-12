@@ -75,7 +75,7 @@ export function AdminBillingSection({ stores }: AdminBillingSectionProps) {
   } | null>(null);
 
   // Plan editor draft
-  const [editingPlanId, setEditingPlanId] = useState<PlanId>('starter');
+  const [editingPlanId, setEditingPlanId] = useState<PlanId>('pro');
   const [planDraft, setPlanDraft] = useState<BillingPlan | null>(null);
 
   useEffect(() => {
@@ -361,7 +361,7 @@ export function AdminBillingSection({ stores }: AdminBillingSectionProps) {
       {subTab === 'customers' && (
         <div className="space-y-3">
           <div className="flex flex-wrap items-center gap-1.5">
-            {['All', 'active', 'trialing', 'grace_period', 'canceled', 'expired', 'free'].map(
+            {['All', 'active', 'pending', 'grace_period', 'canceled', 'expired', 'free'].map(
               (st) => (
                 <button
                   key={st}
@@ -523,7 +523,7 @@ export function AdminBillingSection({ stores }: AdminBillingSectionProps) {
       {subTab === 'plans' && (
         <div className="space-y-4">
           <div className="flex flex-wrap gap-2">
-            {(['free', 'starter', 'growth', 'business'] as PlanId[]).map((id) => (
+            {(['free', 'pro'] as PlanId[]).map((id) => (
               <button
                 key={id}
                 type="button"
@@ -555,17 +555,24 @@ export function AdminBillingSection({ stores }: AdminBillingSectionProps) {
                   />
                 </div>
                 <div>
-                  <label className="block text-xs text-[#737373] mb-1">Max Products</label>
+                  <label className="block text-xs text-[#737373] mb-1">
+                    Max Products (-1 = Unlimited)
+                  </label>
                   <input
                     type="number"
-                    min={1}
+                    min={-1}
                     value={planDraft.maxProducts}
-                    onChange={(e) =>
+                    onChange={(e) => {
+                      const num = Number(e.target.value);
                       setPlanDraft({
                         ...planDraft,
-                        maxProducts: Math.max(1, Number(e.target.value) || 1),
-                      })
-                    }
+                        maxProducts: Number.isFinite(num)
+                          ? num < 0
+                            ? -1
+                            : Math.max(1, Math.round(num))
+                          : 10,
+                      });
+                    }}
                     className={inputClass}
                   />
                 </div>
@@ -632,6 +639,7 @@ export function AdminBillingSection({ stores }: AdminBillingSectionProps) {
                   [
                     ['customBranding', 'Custom branding'],
                     ['customCategories', 'Custom categories'],
+                    ['sharingTools', 'QR business card'],
                     ['promoFeatures', 'Promo badges & sale prices'],
                     ['customDomain', 'Custom domains'],
                     ['active', 'Plan active'],
@@ -812,9 +820,7 @@ export function AdminBillingSection({ stores }: AdminBillingSectionProps) {
                   className={inputClass}
                 >
                   <option value="free">Free</option>
-                  <option value="starter">Starter</option>
-                  <option value="growth">Growth</option>
-                  <option value="business">Business</option>
+                  <option value="pro">Pro</option>
                 </select>
               </div>
               <div>

@@ -10,6 +10,27 @@ import {
   StoreSubscriptionRecord,
 } from '../types/tunza';
 
+export const UNLIMITED_PRODUCTS_SENTINEL = -1;
+
+export function isUnlimitedProducts(limit: number | undefined | null): boolean {
+  if (typeof limit !== 'number' || !Number.isFinite(limit)) return false;
+  return limit < 0 || limit >= 1000000;
+}
+
+export function formatProductLimit(limit: number | undefined | null): string {
+  if (isUnlimitedProducts(limit)) return 'Unlimited';
+  const safe = typeof limit === 'number' && Number.isFinite(limit) ? Math.max(0, Math.round(limit)) : 10;
+  return safe.toLocaleString('en-US');
+}
+
+export function normalizePlanId(raw: string | undefined | null): PlanId {
+  const clean = String(raw ?? '').trim().toLowerCase();
+  if (clean === 'pro' || clean === 'starter' || clean === 'growth' || clean === 'business') {
+    return 'pro';
+  }
+  return 'free';
+}
+
 export const COUNTRY_CATALOG: Record<BillingCountryCode, CountryBillingConfig> = {
   UG: {
     code: 'UG',
@@ -54,37 +75,101 @@ export const COUNTRY_CATALOG: Record<BillingCountryCode, CountryBillingConfig> =
   },
 };
 
+export const COUNTRY_DIAL_CODES: Record<BillingCountryCode, string> = {
+  UG: '+256',
+  KE: '+254',
+  TZ: '+255',
+  RW: '+250',
+  SS: '+211',
+};
+
+export function validateAndNormalizeMobileMoneyPhone(
+  country: BillingCountryCode,
+  rawPhone: string
+): { ok: true; e164: string; national: string } | { ok: false; error: string } {
+  const dialCode = COUNTRY_DIAL_CODES[country];
+  const dialDigits = dialCode.replace('+', '');
+  const trimmed = String(rawPhone ?? '').trim();
+  if (!trimmed) {
+    return { ok: false, error: 'Enter the Mobile Money phone number to receive the payment prompt.' };
+  }
+
+  const stripped = trimmed.replace(/[\s\-().]/g, '');
+  if (!/^\+?\d+$/.test(stripped)) {
+    return { ok: false, error: 'Phone number must contain digits only.' };
+  }
+
+  let digits = stripped.startsWith('+') ? stripped.slice(1) : stripped;
+
+  for (const [cCode, cDial] of Object.entries(COUNTRY_DIAL_CODES)) {
+    const prefix = cDial.replace('+', '');
+    if (cCode !== country && digits.startsWith(prefix) && digits.length >= prefix.length + 8) {
+      return {
+        ok: false,
+        error: `Enter a ${COUNTRY_CATALOG[country]?.name ?? country} Mobile Money number (${dialCode} ...).`,
+      };
+    }
+  }
+
+  if (digits.startsWith(dialDigits)) {
+    digits = digits.slice(dialDigits.length);
+  } else if (digits.startsWith('0')) {
+    digits = digits.slice(1);
+  }
+
+  const nationalPatterns: Partial<Record<BillingCountryCode, RegExp>> = {
+    UG: /^[237]\d{8}$/,
+    KE: /^[17]\d{8}$/,
+    TZ: /^[67]\d{8}$/,
+    RW: /^7[2389]\d{7}$/,
+  };
+
+  const pattern = nationalPatterns[country];
+  if (!pattern || !pattern.test(digits)) {
+    return {
+      ok: false,
+      error: `Enter a valid ${COUNTRY_CATALOG[country]?.name ?? country} Mobile Money number (9 digits after ${dialCode}).`,
+    };
+  }
+
+  return {
+    ok: true,
+    e164: `${dialCode}${digits}`,
+    national: digits,
+  };
+}
+
 export const PAYMENT_METHOD_META: Record<
   PaymentMethodId,
   { label: string; subtitle: string; autoRenewEligible: boolean }
 > = {
   mtn_momo: {
     label: 'MTN Mobile Money',
-    subtitle: 'Manual renewal approval via MoMo prompt',
+    subtitle: 'Authorize instant Mobile Money prompt on your phone',
     autoRenewEligible: false,
   },
   airtel_money: {
     label: 'Airtel Money',
-    subtitle: 'Manual renewal approval via Airtel prompt',
+    subtitle: 'Authorize instant Airtel Money PIN prompt on your phone',
     autoRenewEligible: false,
   },
   mpesa: {
     label: 'M-Pesa',
-    subtitle: 'Manual STK push approval on renewal',
+    subtitle: 'Authorize instant M-Pesa STK push on your phone',
     autoRenewEligible: false,
   },
   tigo_pesa: {
     label: 'Tigo Pesa',
-    subtitle: 'Manual mobile wallet authorization',
+    subtitle: 'Mobile wallet payment authorization',
     autoRenewEligible: false,
   },
   halopesa: {
     label: 'HaloPesa',
-    subtitle: 'Manual mobile wallet authorization',
+    subtitle: 'Mobile wallet payment authorization',
     autoRenewEligible: false,
   },
   card: {
-    label: 'Visa / Mastercard / Eligible Card',
+    label: 'Visa / Mastercard / Card',
     subtitle: 'Instant checkout with optional automatic renewal',
     autoRenewEligible: true,
   },
@@ -94,7 +179,7 @@ export const DEFAULT_PLANS: Record<PlanId, BillingPlan> = {
   free: {
     id: 'free',
     name: 'Free',
-    tagline: 'Launch one minimalist storefront and collect WhatsApp orders.',
+    tagline: 'Everything you need to launch your online store and start selling.',
     sortOrder: 0,
     active: true,
     highlighted: false,
@@ -105,16 +190,16 @@ export const DEFAULT_PLANS: Record<PlanId, BillingPlan> = {
     analyticsDays: 7,
     customBranding: false,
     customCategories: false,
-    sharingTools: true,
+    sharingTools: false,
     promoFeatures: false,
     customDomain: false,
-    supportLevel: 'Community support',
+    supportLevel: 'Basic support',
     features: [
-      'Up to 10 products',
-      '1 online storefront',
-      'Public storefront link & QR',
-      'Direct WhatsApp inquiries',
-      'Basic product management',
+      'Create an online store',
+      'Publish products (up to 10)',
+      'Share store links',
+      'Basic store customization',
+      'Basic store management',
     ],
     pricing: {
       UG: { UGX: { monthly: 0, yearly: 0 } },
@@ -124,79 +209,14 @@ export const DEFAULT_PLANS: Record<PlanId, BillingPlan> = {
       SS: { SSP: { monthly: 0, yearly: 0 }, USD: { monthly: 0, yearly: 0 } },
     },
   },
-  starter: {
-    id: 'starter',
-    name: 'Starter',
-    tagline: 'Custom branding, category filters, and 30-day shop insights.',
+  pro: {
+    id: 'pro',
+    name: 'Pro',
+    tagline: 'Unlimited products, premium branding, analytics, and priority support.',
     sortOrder: 1,
     active: true,
-    highlighted: false,
-    maxProducts: 50,
-    maxStores: 1,
-    maxStaff: 1,
-    storageLimitMb: 150,
-    analyticsDays: 30,
-    customBranding: true,
-    customCategories: true,
-    sharingTools: true,
-    promoFeatures: false,
-    customDomain: false,
-    supportLevel: 'Standard email support',
-    features: [
-      'Up to 50 products',
-      'Custom store colors & typography',
-      'Custom product categories',
-      'Store sharing & QR business card',
-      '30-day visitor analytics',
-    ],
-    pricing: {
-      UG: { UGX: { monthly: 20000, yearly: 200000 } },
-      KE: { KES: { monthly: 700, yearly: 7000 } },
-      TZ: { TZS: { monthly: 14000, yearly: 140000 } },
-      RW: { RWF: { monthly: 7500, yearly: 75000 } },
-    },
-  },
-  growth: {
-    id: 'growth',
-    name: 'Growth',
-    tagline: 'Scale your catalog with promos, custom domains, and priority help.',
-    sortOrder: 2,
-    active: true,
     highlighted: true,
-    maxProducts: 250,
-    maxStores: 1,
-    maxStaff: 1,
-    storageLimitMb: 500,
-    analyticsDays: 90,
-    customBranding: true,
-    customCategories: true,
-    sharingTools: true,
-    promoFeatures: true,
-    customDomain: true,
-    supportLevel: 'Priority support',
-    features: [
-      'Up to 250 products',
-      'Everything in Starter',
-      'Promotional badges & sale prices',
-      'Custom domain connection',
-      'Advanced 90-day analytics',
-      'Priority merchant support',
-    ],
-    pricing: {
-      UG: { UGX: { monthly: 45000, yearly: 450000 } },
-      KE: { KES: { monthly: 1600, yearly: 16000 } },
-      TZ: { TZS: { monthly: 31500, yearly: 315000 } },
-      RW: { RWF: { monthly: 17000, yearly: 170000 } },
-    },
-  },
-  business: {
-    id: 'business',
-    name: 'Business',
-    tagline: 'High-capacity catalog, staff access, and dedicated support.',
-    sortOrder: 3,
-    active: true,
-    highlighted: false,
-    maxProducts: 1000,
+    maxProducts: UNLIMITED_PRODUCTS_SENTINEL,
     maxStores: 1,
     maxStaff: 5,
     storageLimitMb: 2048,
@@ -206,29 +226,29 @@ export const DEFAULT_PLANS: Record<PlanId, BillingPlan> = {
     sharingTools: true,
     promoFeatures: true,
     customDomain: true,
-    supportLevel: 'Dedicated support',
+    supportLevel: 'Priority support',
     features: [
-      'Up to 1,000 products',
-      'Everything in Growth',
-      'Up to 5 staff accounts',
-      '2 GB high-capacity image storage',
-      'Full 365-day analytics retention',
-      'Dedicated account support',
+      'Everything in Free',
+      'Unlimited products',
+      'Premium store customization',
+      'Advanced store identity',
+      'Store analytics',
+      'Professional sharing options',
+      'Advanced store management',
+      'Priority support',
     ],
     pricing: {
-      UG: { UGX: { monthly: 90000, yearly: 900000 } },
-      KE: { KES: { monthly: 3200, yearly: 32000 } },
-      TZ: { TZS: { monthly: 63000, yearly: 630000 } },
-      RW: { RWF: { monthly: 34000, yearly: 340000 } },
+      UG: { UGX: { monthly: 20000, yearly: 200000 } },
+      KE: { KES: { monthly: 700, yearly: 7000 } },
+      TZ: { TZS: { monthly: 14000, yearly: 140000 } },
+      RW: { RWF: { monthly: 7500, yearly: 75000 } },
     },
   },
 };
 
 export const PLAN_ORDER: Record<PlanId, number> = {
   free: 0,
-  starter: 1,
-  growth: 2,
-  business: 3,
+  pro: 1,
 };
 
 export function normalizeBillingCountry(raw: string | undefined): BillingCountryCode {
@@ -254,6 +274,18 @@ export function resolvePlanPrice(
   return Math.round(val);
 }
 
+export function computeAnnualSavings(
+  plan: BillingPlan | undefined,
+  country: BillingCountryCode,
+  currency: BillingCurrencyCode
+): number {
+  if (!plan || plan.id === 'free') return 0;
+  const monthly = resolvePlanPrice(plan, country, currency, 'monthly');
+  const yearly = resolvePlanPrice(plan, country, currency, 'yearly');
+  if (!monthly || !yearly) return 0;
+  return Math.max(0, monthly * 12 - yearly);
+}
+
 export function getSupportedPaymentMethods(
   country: BillingCountryCode,
   currency: BillingCurrencyCode
@@ -264,25 +296,68 @@ export function getSupportedPaymentMethods(
   return cfg.supportedMethods;
 }
 
+export function getSupportedMobileMoneyMethods(
+  country: BillingCountryCode,
+  currency: BillingCurrencyCode
+): PaymentMethodId[] {
+  return getSupportedPaymentMethods(country, currency).filter((m) => m !== 'card');
+}
+
+export function computeNextRenewalDateMs(
+  startMs: number,
+  interval: BillingInterval
+): number {
+  const start = new Date(startMs);
+  const anchor = new Date(
+    Date.UTC(
+      start.getUTCFullYear() + (interval === 'yearly' ? 1 : 0),
+      start.getUTCMonth() + (interval === 'monthly' ? 1 : 0),
+      1,
+      start.getUTCHours(),
+      start.getUTCMinutes(),
+      start.getUTCSeconds(),
+      start.getUTCMilliseconds()
+    )
+  );
+  const maxDayInMonth = new Date(
+    Date.UTC(anchor.getUTCFullYear(), anchor.getUTCMonth() + 1, 0)
+  ).getUTCDate();
+  return Date.UTC(
+    anchor.getUTCFullYear(),
+    anchor.getUTCMonth(),
+    Math.min(start.getUTCDate(), maxDayInMonth),
+    start.getUTCHours(),
+    start.getUTCMinutes(),
+    start.getUTCSeconds(),
+    start.getUTCMilliseconds()
+  );
+}
+
 export function computeEffectivePlanId(
   sub: StoreSubscriptionRecord | null | undefined,
   nowMs = Date.now()
 ): PlanId {
   if (!sub) return 'free';
-  if (sub.status === 'suspended' || sub.status === 'expired') return 'free';
+  const normalizedPlan = normalizePlanId(sub.planId);
+  if (sub.status === 'suspended' || sub.status === 'expired' || sub.status === 'pending') {
+    return 'free';
+  }
   if (sub.status === 'trialing') {
     if (sub.trialEndsAtMs && nowMs > sub.trialEndsAtMs) return 'free';
-    return 'growth';
+    return 'pro';
   }
   if (sub.status === 'grace_period' || sub.status === 'past_due') {
     if (sub.gracePeriodEndsAtMs && nowMs > sub.gracePeriodEndsAtMs) return 'free';
-    return sub.planId;
+    return normalizedPlan;
   }
   if (sub.status === 'canceled') {
-    if (sub.currentPeriodEndMs && nowMs <= sub.currentPeriodEndMs) return sub.planId;
+    if (sub.currentPeriodEndMs && nowMs <= sub.currentPeriodEndMs) return normalizedPlan;
     return 'free';
   }
-  if (sub.status === 'active') return sub.planId;
+  if (sub.status === 'active') {
+    if (sub.currentPeriodEndMs && nowMs > sub.currentPeriodEndMs) return 'free';
+    return normalizedPlan;
+  }
   return 'free';
 }
 
@@ -292,21 +367,22 @@ export function resolveStoreEntitlements(
 ): { effectivePlanId: PlanId; plan: BillingPlan; entitlements: PlanEntitlements } {
   const effectivePlanId = computeEffectivePlanId(sub);
   const plan = plansMap[effectivePlanId] || DEFAULT_PLANS[effectivePlanId] || DEFAULT_PLANS.free;
-  const entitlements: PlanEntitlements = sub?.entitlements && sub.effectivePlanId === effectivePlanId
-    ? sub.entitlements
-    : {
-        maxProducts: plan.maxProducts,
-        maxStores: plan.maxStores,
-        maxStaff: plan.maxStaff,
-        storageLimitMb: plan.storageLimitMb,
-        analyticsDays: plan.analyticsDays,
-        customBranding: plan.customBranding,
-        customCategories: plan.customCategories,
-        sharingTools: plan.sharingTools,
-        promoFeatures: plan.promoFeatures,
-        customDomain: plan.customDomain,
-        supportLevel: plan.supportLevel,
-      };
+  const entitlements: PlanEntitlements =
+    sub?.entitlements && normalizePlanId(sub.effectivePlanId) === effectivePlanId
+      ? sub.entitlements
+      : {
+          maxProducts: plan.maxProducts,
+          maxStores: plan.maxStores,
+          maxStaff: plan.maxStaff,
+          storageLimitMb: plan.storageLimitMb,
+          analyticsDays: plan.analyticsDays,
+          customBranding: plan.customBranding,
+          customCategories: plan.customCategories,
+          sharingTools: plan.sharingTools,
+          promoFeatures: plan.promoFeatures,
+          customDomain: plan.customDomain,
+          supportLevel: plan.supportLevel,
+        };
   return { effectivePlanId, plan, entitlements };
 }
 

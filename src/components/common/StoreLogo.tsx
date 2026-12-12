@@ -6,6 +6,7 @@ interface StoreLogoProps {
   logoUrl?: string;
   size?: 'xs' | 'sm' | 'md' | 'lg';
   inverted?: boolean;
+  className?: string;
 }
 
 const SIZE_CLASSES: Record<NonNullable<StoreLogoProps['size']>, string> = {
@@ -21,6 +22,7 @@ export function StoreLogo({
   logoUrl,
   size = 'sm',
   inverted = false,
+  className = '',
 }: StoreLogoProps) {
   const sizeClass = SIZE_CLASSES[size];
   const safeLogoUrl = sanitizeSafeImageSrc(logoUrl);
@@ -31,7 +33,7 @@ export function StoreLogo({
         src={safeLogoUrl}
         alt={`${name} logo`}
         referrerPolicy="no-referrer"
-        className={`${sizeClass} object-cover border border-[#E5E5E5] dark:border-[#262626] bg-white shrink-0`}
+        className={`${sizeClass} object-cover border border-[#E5E5E5] dark:border-[#262626] bg-white shrink-0 ${className}`.trim()}
       />
     );
   }
@@ -42,7 +44,7 @@ export function StoreLogo({
 
   return (
     <span
-      className={`${sizeClass} ${colorClass} font-semibold flex items-center justify-center shrink-0 select-none`}
+      className={`${sizeClass} ${colorClass} font-semibold flex items-center justify-center shrink-0 select-none ${className}`.trim()}
     >
       {logoText || 'TS'}
     </span>

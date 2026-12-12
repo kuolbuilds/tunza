@@ -614,19 +614,20 @@ describe('Tunza.shop Firestore Rules — Dirty Dozen', () => {
   it('isolates subscriptions, payments, invoices, and trialEligibility per merchant while blocking client writes', async () => {
     await testEnv.withSecurityRulesDisabled(async (ctx) => {
       const db = ctx.firestore();
-      await setDoc(doc(db, 'plans', 'starter'), {
-        id: 'starter',
-        name: 'Starter',
-        maxProducts: 50,
+      await setDoc(doc(db, 'plans', 'pro'), {
+        id: 'pro',
+        name: 'Pro',
+        maxProducts: -1,
         active: true,
       });
       await setDoc(doc(db, 'subscriptions', 'store1'), {
         storeId: 'store1',
         ownerUid: 'owner1',
-        planId: 'starter',
-        effectivePlanId: 'starter',
+        planId: 'pro',
+        effectivePlanId: 'pro',
         status: 'active',
-        maxProductsLimit: 50,
+        currentPeriodEndMs: Date.now() + 86_400_000,
+        maxProductsLimit: -1,
       });
       await setDoc(doc(db, 'trialEligibility', 'owner1'), {
         ownerUid: 'owner1',
@@ -660,8 +661,8 @@ describe('Tunza.shop Firestore Rules — Dirty Dozen', () => {
     const anonDb = testEnv.unauthenticatedContext().firestore();
 
     // Public plans are readable, but never writable by clients
-    await assertSucceeds(getDoc(doc(anonDb, 'plans', 'starter')));
-    await assertFails(setDoc(doc(owner1Db, 'plans', 'starter'), { name: 'FreeStarter', maxProducts: 9999 }));
+    await assertSucceeds(getDoc(doc(anonDb, 'plans', 'pro')));
+    await assertFails(setDoc(doc(owner1Db, 'plans', 'pro'), { name: 'FreePro', maxProducts: 9999 }));
 
     // Owner 1 can read own subscription, trial eligibility, payments, and invoices
     await assertSucceeds(getDoc(doc(owner1Db, 'subscriptions', 'store1')));
@@ -677,7 +678,7 @@ describe('Tunza.shop Firestore Rules — Dirty Dozen', () => {
 
     // Clients CANNOT forge or modify subscriptions, payments, or invoices directly
     await assertFails(
-      updateDoc(doc(owner1Db, 'subscriptions', 'store1'), { planId: 'business', maxProductsLimit: 1000 })
+      updateDoc(doc(owner1Db, 'subscriptions', 'store1'), { planId: 'pro', maxProductsLimit: -1 })
     );
     await assertFails(
       setDoc(doc(owner1Db, 'payments', 'tx_forged'), {
@@ -689,15 +690,15 @@ describe('Tunza.shop Firestore Rules — Dirty Dozen', () => {
     );
   });
 
-  it('enforces backend maxProducts quota on product creation based on /subscriptions/{storeId}', async () => {
+  it('allows any active store to add unlimited products, promo pricing, branding, and pending custom domain', async () => {
     await testEnv.withSecurityRulesDisabled(async (ctx) => {
       const db = ctx.firestore();
-      await setDoc(doc(db, 'stores', 'storeQuota'), {
-        id: 'storeQuota',
-        ownerUid: 'ownerQ',
-        name: 'Quota Shop',
-        handle: 'quota-shop',
-        logoText: 'QS',
+      await setDoc(doc(db, 'stores', 'storeFreeLaunch'), {
+        id: 'storeFreeLaunch',
+        ownerUid: 'ownerF',
+        name: 'Free Launch Shop',
+        handle: 'free-launch-shop',
+        logoText: 'FL',
         whatsapp: '+256772000010',
         location: 'Kampala',
         currency: 'UGX',
@@ -709,43 +710,55 @@ describe('Tunza.shop Firestore Rules — Dirty Dozen', () => {
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
-      await setDoc(doc(db, 'subscriptions', 'storeQuota'), {
-        storeId: 'storeQuota',
-        ownerUid: 'ownerQ',
-        planId: 'free',
-        effectivePlanId: 'free',
-        status: 'expired',
-        maxProductsLimit: 10,
-      });
     });
 
     const ownerDb = testEnv
-      .authenticatedContext('ownerQ', { email: 'ownerq@example.com', email_verified: true })
+      .authenticatedContext('ownerF', { email: 'ownerf@example.com', email_verified: true })
       .firestore();
 
-    // 11th product exceeds Free plan limit (10) -> must fail in security rules
+    // 11th product with promo price/badge succeeds without a subscription
     const overBatch = writeBatch(ownerDb);
-    overBatch.set(doc(ownerDb, 'stores', 'storeQuota', 'products', 'p11'), {
+    overBatch.set(doc(ownerDb, 'stores', 'storeFreeLaunch', 'products', 'p11'), {
       id: 'p11',
-      storeId: 'storeQuota',
-      ownerUid: 'ownerQ',
+      storeId: 'storeFreeLaunch',
+      ownerUid: 'ownerF',
       storePublished: true,
-      name: 'Over Quota Item',
+      name: 'Unlimited Launch Item',
       category: 'General',
-      price: 15000,
-      stock: 3,
+      price: 25000,
+      promoPrice: 20000,
+      promoBadge: '-20%',
+      stock: 5,
       views: 0,
-      featured: false,
+      featured: true,
       variants: ['Standard'],
-      createdDate: '2026-12-01',
+      createdDate: '2026-12-04',
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
-    overBatch.update(doc(ownerDb, 'stores', 'storeQuota'), {
+    overBatch.update(doc(ownerDb, 'stores', 'storeFreeLaunch'), {
       productsCount: 11,
       updatedAt: serverTimestamp(),
     });
-    await assertFails(overBatch.commit());
+    await assertSucceeds(overBatch.commit());
+
+    // Store owners can set pending custom domain & custom branding freely
+    await assertSucceeds(
+      updateDoc(doc(ownerDb, 'stores', 'storeFreeLaunch'), {
+        customDomain: 'shop.custom.com',
+        customDomainStatus: 'pending_verification',
+        accentColor: '#1D4ED8',
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    // Store owners STILL cannot self-forge customDomainStatus: 'verified'
+    await assertFails(
+      updateDoc(doc(ownerDb, 'stores', 'storeFreeLaunch'), {
+        customDomainStatus: 'verified',
+        updatedAt: serverTimestamp(),
+      })
+    );
   });
 });
 

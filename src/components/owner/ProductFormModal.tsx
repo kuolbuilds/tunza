@@ -1,9 +1,7 @@
 import { useState, useEffect, FormEvent, ChangeEvent, DragEvent } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { ImagePlus, Loader2, Trash2, Upload, X } from 'lucide-react';
-import { PaywallReason, Product } from '../../types/tunza';
-import { getStoreCategories } from '../../data/mockData';
-import { ProductQuotaExceededError } from '../../lib/tunzaFirestore';
+import { Product } from '../../types/tunza';
 import { uploadStoreImageToStorage } from '../../lib/tunzaStorage';
 import { ProductImage } from '../common/ProductImage';
 
@@ -16,9 +14,6 @@ interface ProductFormModalProps {
   currency: string;
   customCategories?: string[];
   existingProducts?: Product[];
-  allowPromoFeatures?: boolean;
-  onOpenBilling?: () => void;
-  onOpenPaywall?: (reason: PaywallReason) => void;
   onClose: () => void;
   onSave: (
     data: Omit<Product, 'id' | 'views' | 'createdAt'> & { id?: string }
@@ -32,14 +27,16 @@ function formatReadableError(err: unknown, fallback: string): string {
     try {
       const parsed = JSON.parse(raw) as {
         error?: string;
-        authInfo?: { userId?: string | null };
+        operationType?: string;
+        path?: string | null;
+        authInfo?: { userId?: string | null; email?: string | null };
       };
       if (parsed.error) {
         if (parsed.error.toLowerCase().includes('permission')) {
           if (!parsed.authInfo?.userId) {
             return 'Your sign-in session expired. Please sign in again to save products.';
           }
-          return 'Could not save this product to your store due to a permission check. Please refresh the page and sign in as the store owner.';
+          return 'Could not save this product to your store due to a permission check. Please refresh the page and confirm you are signed in as the store owner.';
         }
         return parsed.error;
       }
@@ -57,28 +54,13 @@ export function ProductFormModal({
   storeName,
   ownerUid,
   currency,
-  customCategories = [],
-  existingProducts = [],
-  allowPromoFeatures = false,
-  onOpenBilling,
-  onOpenPaywall,
   onClose,
   onSave,
 }: ProductFormModalProps) {
-  const categoryOptions = getStoreCategories(customCategories, existingProducts);
-  const hasExistingCategories = categoryOptions.length > 0;
-
   const [image, setImage] = useState('');
   const [name, setName] = useState('');
-  const [category, setCategory] = useState<string>(categoryOptions[0] || '__custom__');
-  const [customCategoryMode, setCustomCategoryMode] = useState(!hasExistingCategories);
-  const [customCategoryText, setCustomCategoryText] = useState('');
   const [price, setPrice] = useState('');
-  const [promoPrice, setPromoPrice] = useState('');
-  const [promoBadge, setPromoBadge] = useState('');
-  const [stock, setStock] = useState('10');
   const [description, setDescription] = useState('');
-  const [featured, setFeatured] = useState(true);
   const [variantsText, setVariantsText] = useState('Standard');
   const [uploadingImage, setUploadingImage] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
@@ -96,49 +78,18 @@ export function ProductFormModal({
     if (editingProduct) {
       setImage(editingProduct.image || '');
       setName(editingProduct.name);
-      const prodCat = editingProduct.category || '';
-      if (prodCat && categoryOptions.includes(prodCat)) {
-        setCategory(prodCat);
-        setCustomCategoryMode(false);
-        setCustomCategoryText('');
-      } else {
-        setCategory('__custom__');
-        setCustomCategoryMode(true);
-        setCustomCategoryText(prodCat);
-      }
       setPrice(String(editingProduct.price));
-      setPromoPrice(
-        editingProduct.promoPrice && editingProduct.promoPrice > 0
-          ? String(editingProduct.promoPrice)
-          : ''
-      );
-      setPromoBadge(editingProduct.promoBadge || '');
-      setStock(String(editingProduct.stock));
       setDescription(editingProduct.description);
-      setFeatured(editingProduct.featured);
       setVariantsText(editingProduct.variants.join(', '));
       setError('');
     } else {
       setImage('');
       setName('');
-      if (categoryOptions.length > 0) {
-        setCategory(categoryOptions[0]);
-        setCustomCategoryMode(false);
-      } else {
-        setCategory('__custom__');
-        setCustomCategoryMode(true);
-      }
-      setCustomCategoryText('');
       setPrice('');
-      setPromoPrice('');
-      setPromoBadge('');
-      setStock('10');
       setDescription('');
-      setFeatured(true);
       setVariantsText('Standard');
       setError('');
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editingProduct, isOpen, storeId]);
 
   useEffect(() => {
@@ -211,10 +162,6 @@ export function ProductFormModal({
     if (uploadingImage) return;
 
     const parsedPrice = Number(price);
-    const parsedStock = Number(stock);
-    const finalCategory = customCategoryMode
-      ? customCategoryText.trim()
-      : category.trim();
 
     if (!storeId || !ownerUid) {
       setError('Your store session is not ready. Please refresh and try again.');
@@ -224,23 +171,8 @@ export function ProductFormModal({
       setError('Product name is required.');
       return;
     }
-    if (!finalCategory || finalCategory === '__custom__') {
-      setError('Enter or select a category for this product.');
-      return;
-    }
     if (!Number.isFinite(parsedPrice) || parsedPrice <= 0) {
       setError('Enter a valid price greater than 0.');
-      return;
-    }
-    const parsedPromo = promoPrice.trim() ? Number(promoPrice.trim()) : 0;
-    if (allowPromoFeatures && promoPrice.trim()) {
-      if (!Number.isFinite(parsedPromo) || parsedPromo <= 0 || parsedPromo >= parsedPrice) {
-        setError('Promo sale price must be greater than 0 and lower than the regular price.');
-        return;
-      }
-    }
-    if (!Number.isFinite(parsedStock) || parsedStock < 0) {
-      setError('Enter a valid stock quantity.');
       return;
     }
 
@@ -255,32 +187,18 @@ export function ProductFormModal({
       await onSave({
         id: editingProduct?.id,
         name: name.trim(),
-        category: finalCategory,
+        category: editingProduct?.category?.trim() || 'General',
         price: Math.round(parsedPrice),
-        promoPrice: allowPromoFeatures ? Math.round(parsedPromo) : editingProduct?.promoPrice ?? 0,
-        promoBadge: allowPromoFeatures
-          ? promoBadge.trim().slice(0, 32)
-          : editingProduct?.promoBadge ?? '',
-        stock: Math.round(parsedStock),
+        promoPrice: 0,
+        promoBadge: '',
+        stock: 1,
         description: description.trim() || `${name.trim()} available now.`,
         image,
-        featured,
+        featured: false,
         variants: variants.length > 0 ? variants : ['Standard'],
       });
       onClose();
     } catch (err) {
-      if (err instanceof ProductQuotaExceededError) {
-        if (onOpenPaywall) {
-          onClose();
-          onOpenPaywall('product-limit');
-          return;
-        }
-        if (onOpenBilling) {
-          onClose();
-          onOpenBilling();
-          return;
-        }
-      }
       setError(formatReadableError(err, 'Could not save product.'));
     } finally {
       setSaving(false);
@@ -325,7 +243,6 @@ export function ProductFormModal({
                 </h2>
                 <p className="text-xs text-[#737373] truncate mt-0.5">
                   {storeName ? `${storeName} · ` : ''}
-                  {storeId ? `${storeId} · ` : ''}
                   Listed in {currency}
                 </p>
               </div>
@@ -353,7 +270,7 @@ export function ProductFormModal({
                 )}
 
                 <div className="grid grid-cols-1 md:grid-cols-12 gap-6 lg:gap-8 items-start">
-                  {/* Left Pane: Media & Storefront Options */}
+                  {/* Left Pane: Product Photo */}
                   <div className="md:col-span-5 space-y-5">
                     <div className="space-y-2">
                       <div className="flex items-center justify-between">
@@ -433,13 +350,13 @@ export function ProductFormModal({
                             )}
                           </div>
                           <div className="text-center space-y-1">
-                            <p className="text-xs font-medium text-[#111111] dark:text-[#FAFAFA]">
+                            <p className="text-sm font-medium text-[#111111] dark:text-[#FAFAFA]">
                               {uploadingImage
-                                ? 'Optimizing & uploading photo...'
+                                ? 'Uploading photo...'
                                 : 'Drop photo here or click to upload'}
                             </p>
-                            <p className="text-[11px] text-[#737373]">
-                              PNG, JPG, or WebP up to 12 MB
+                            <p className="text-xs text-[#737373]">
+                              PNG, JPG, or WebP up to 5 MB
                             </p>
                           </div>
                           <input
@@ -452,92 +369,12 @@ export function ProductFormModal({
                         </label>
                       )}
                     </div>
-
-                    <div className="pt-4 border-t border-[#E5E5E5]/70 dark:border-[#262626]">
-                      <label className="flex items-start justify-between gap-3 cursor-pointer">
-                        <div>
-                          <span className="block text-sm font-medium text-[#111111] dark:text-[#FAFAFA]">
-                            Feature on storefront
-                          </span>
-                          <span className="block text-xs text-[#737373] mt-0.5">
-                            Highlight this item in featured sections on your shop page.
-                          </span>
-                        </div>
-                        <input
-                          type="checkbox"
-                          checked={featured}
-                          onChange={(e) => setFeatured(e.target.checked)}
-                          className="w-4 h-4 mt-0.5 shrink-0 accent-[#111111] dark:accent-[#FAFAFA] rounded"
-                        />
-                      </label>
-                    </div>
-
-                    <div className="pt-4 border-t border-[#E5E5E5]/70 dark:border-[#262626]">
-                      {allowPromoFeatures ? (
-                        <div className="space-y-3">
-                          <p className="text-xs font-medium text-[#737373]">
-                            Promotional pricing
-                          </p>
-                          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-1 lg:grid-cols-2 gap-3">
-                            <div>
-                              <label className="block text-[11px] font-medium text-[#737373] mb-1">
-                                Sale price ({currency})
-                              </label>
-                              <input
-                                type="number"
-                                min="0"
-                                step="100"
-                                value={promoPrice}
-                                onChange={(e) => setPromoPrice(e.target.value)}
-                                placeholder="Optional"
-                                className={`${inputClass} tabular-nums`}
-                              />
-                            </div>
-                            <div>
-                              <label className="block text-[11px] font-medium text-[#737373] mb-1">
-                                Promo badge
-                              </label>
-                              <input
-                                type="text"
-                                maxLength={32}
-                                value={promoBadge}
-                                onChange={(e) => setPromoBadge(e.target.value)}
-                                placeholder="e.g. -15%"
-                                className={inputClass}
-                              />
-                            </div>
-                          </div>
-                        </div>
-                      ) : (
-                        <div className="flex items-center justify-between gap-3 text-xs">
-                          <span className="text-[#737373]">
-                            Promo prices & badges unlock on Growth and Business.
-                          </span>
-                          {(onOpenPaywall || onOpenBilling) && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                onClose();
-                                if (onOpenPaywall) {
-                                  onOpenPaywall('promos');
-                                } else {
-                                  onOpenBilling?.();
-                                }
-                              }}
-                              className="font-medium underline underline-offset-4 shrink-0 text-[#111111] dark:text-[#FAFAFA]"
-                            >
-                              Upgrade
-                            </button>
-                          )}
-                        </div>
-                      )}
-                    </div>
                   </div>
 
-                  {/* Right Pane: Structured Product Fields */}
+                  {/* Right Pane: Product Fields */}
                   <div className="md:col-span-7 space-y-4">
                     <div>
-                      <label className="block text-xs font-medium text-[#737373] mb-1.5">
+                      <label className="block text-sm font-medium text-[#737373] mb-1.5">
                         Product name
                       </label>
                       <input
@@ -551,89 +388,7 @@ export function ProductFormModal({
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       <div>
-                        <label className="block text-xs font-medium text-[#737373] mb-1.5">
-                          Category
-                        </label>
-                        {hasExistingCategories ? (
-                          <select
-                            value={customCategoryMode ? '__custom__' : category}
-                            onChange={(e) => {
-                              const val = e.target.value;
-                              if (val === '__custom__') {
-                                setCustomCategoryMode(true);
-                                setCategory('__custom__');
-                              } else {
-                                setCustomCategoryMode(false);
-                                setCategory(val);
-                              }
-                            }}
-                            className={inputClass}
-                          >
-                            {categoryOptions.map((cat) => (
-                              <option key={cat} value={cat}>
-                                {cat}
-                              </option>
-                            ))}
-                            <option value="__custom__">+ New category...</option>
-                          </select>
-                        ) : (
-                          <input
-                            type="text"
-                            value={customCategoryText}
-                            onChange={(e) => setCustomCategoryText(e.target.value)}
-                            placeholder="e.g. Apparel"
-                            className={inputClass}
-                          />
-                        )}
-                      </div>
-
-                      {hasExistingCategories && customCategoryMode ? (
-                        <div>
-                          <label className="block text-xs font-medium text-[#737373] mb-1.5">
-                            New category name
-                          </label>
-                          <input
-                            type="text"
-                            value={customCategoryText}
-                            onChange={(e) => setCustomCategoryText(e.target.value)}
-                            placeholder="e.g. Outerwear"
-                            className={inputClass}
-                          />
-                        </div>
-                      ) : (
-                        <div>
-                          <label className="block text-xs font-medium text-[#737373] mb-1.5">
-                            Options (comma separated)
-                          </label>
-                          <input
-                            type="text"
-                            value={variantsText}
-                            onChange={(e) => setVariantsText(e.target.value)}
-                            placeholder="S, M, L or Standard"
-                            className={inputClass}
-                          />
-                        </div>
-                      )}
-                    </div>
-
-                    {hasExistingCategories && customCategoryMode && (
-                      <div>
-                        <label className="block text-xs font-medium text-[#737373] mb-1.5">
-                          Options (comma separated)
-                        </label>
-                        <input
-                          type="text"
-                          value={variantsText}
-                          onChange={(e) => setVariantsText(e.target.value)}
-                          placeholder="S, M, L or Standard"
-                          className={inputClass}
-                        />
-                      </div>
-                    )}
-
-                    <div className="grid grid-cols-2 gap-4">
-                      <div>
-                        <label className="block text-xs font-medium text-[#737373] mb-1.5">
+                        <label className="block text-sm font-medium text-[#737373] mb-1.5">
                           Price ({currency})
                         </label>
                         <input
@@ -648,28 +403,28 @@ export function ProductFormModal({
                       </div>
 
                       <div>
-                        <label className="block text-xs font-medium text-[#737373] mb-1.5">
-                          Stock quantity
+                        <label className="block text-sm font-medium text-[#737373] mb-1.5">
+                          Options (comma separated)
                         </label>
                         <input
-                          type="number"
-                          min="0"
-                          value={stock}
-                          onChange={(e) => setStock(e.target.value)}
-                          className={`${inputClass} tabular-nums`}
+                          type="text"
+                          value={variantsText}
+                          onChange={(e) => setVariantsText(e.target.value)}
+                          placeholder="S, M, L or Standard"
+                          className={inputClass}
                         />
                       </div>
                     </div>
 
                     <div>
-                      <label className="block text-xs font-medium text-[#737373] mb-1.5">
+                      <label className="block text-sm font-medium text-[#737373] mb-1.5">
                         Description
                       </label>
                       <textarea
                         rows={6}
                         value={description}
                         onChange={(e) => setDescription(e.target.value)}
-                        placeholder="Describe materials, sizing, condition, warranty, or key details buyers ask on WhatsApp..."
+                        placeholder="Add details such as size, material, condition, or delivery notes..."
                         className={`${inputClass} min-h-[140px] resize-y leading-relaxed`}
                       />
                     </div>
@@ -680,23 +435,23 @@ export function ProductFormModal({
               {/* Window Footer */}
               <div className="shrink-0 px-5 sm:px-7 py-4 bg-[#FAFAFA] dark:bg-[#111111] border-t border-[#E5E5E5]/80 dark:border-[#262626] flex items-center justify-between gap-3">
                 <p className="hidden sm:block text-xs text-[#737373]">
-                  Saved exclusively to {storeName || 'your store'}
+                  Saved to {storeName || 'your store'}
                 </p>
                 <div className="flex items-center justify-end gap-2.5 w-full sm:w-auto">
                   <button
                     type="button"
                     disabled={saving}
                     onClick={onClose}
-                    className="min-h-[42px] px-5 py-2 text-xs font-medium text-[#737373] border border-[#E5E5E5] dark:border-[#262626] rounded-full hover:text-[#111111] dark:hover:text-[#FAFAFA] transition-colors disabled:opacity-50"
+                    className="min-h-[44px] px-5 py-2 text-sm font-medium text-[#737373] border border-[#E5E5E5] dark:border-[#262626] rounded-xl hover:text-[#111111] dark:hover:text-[#FAFAFA] transition-colors disabled:opacity-50"
                   >
                     Cancel
                   </button>
                   <button
                     type="submit"
                     disabled={saving || uploadingImage}
-                    className="min-h-[42px] inline-flex items-center justify-center gap-1.5 px-6 py-2 text-xs font-medium bg-[#111111] text-white dark:bg-[#FAFAFA] dark:text-[#111111] rounded-full hover:opacity-90 transition-opacity disabled:opacity-60"
+                    className="min-h-[44px] inline-flex items-center justify-center gap-2 px-6 py-2 text-sm font-medium bg-[#111111] text-white dark:bg-[#FAFAFA] dark:text-[#111111] rounded-xl hover:opacity-90 transition-opacity disabled:opacity-60"
                   >
-                    {(saving || uploadingImage) && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                    {(saving || uploadingImage) && <Loader2 className="w-4 h-4 animate-spin" />}
                     <span>
                       {uploadingImage
                         ? 'Uploading photo...'

@@ -1,172 +1,111 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
+  ArrowRight,
   ChevronDown,
   ChevronRight,
+  Globe,
   Menu,
   MessageCircle,
-  Palette,
+  Package,
   QrCode,
-  ShieldCheck,
-  Smartphone,
   Store,
   X,
 } from 'lucide-react';
 import { InfoPageId } from '../../types/tunza';
-import { STORE_TEMPLATES } from '../../data/mockData';
 import { BrandWordmark } from '../common/BrandWordmark';
-import { AppWorkflowShowcase } from './AppWorkflowShowcase';
 
 interface MarketingPageProps {
   onOpenAuth: (mode: 'signup' | 'login') => void;
   onOpenInfo: (page: InfoPageId) => void;
-  onOpenPricing: () => void;
 }
 
-const FEATURES = [
+const HOW_IT_WORKS_STEPS = [
   {
     index: '01',
-    icon: Store,
-    title: 'Your own storefront link',
+    icon: Globe,
+    title: 'Create your store',
     description:
-      'Publish an uncluttered catalog under your own memorable .tunza.shop link with search-ready titles, brand accents, and clean store metadata.',
-    span: 'md:col-span-2 lg:col-span-7',
-    highlight: 'Custom .tunza.shop URL · Instant Live / Draft toggle',
+      'Claim your .tunza.shop link with your shop name and WhatsApp number.',
   },
   {
     index: '02',
-    icon: MessageCircle,
-    title: 'Zero-fee WhatsApp inquiries',
+    icon: Package,
+    title: 'Add your products',
     description:
-      'Customers pick their size, color, or edition and tap straight into your WhatsApp chat with item details pre-filled.',
-    span: 'md:col-span-1 lg:col-span-5',
-    highlight: '0% platform commission',
+      'Upload photos, set prices, and add options right from your phone.',
   },
   {
     index: '03',
-    icon: Smartphone,
-    title: 'Crafted for mobile buyers',
+    icon: QrCode,
+    title: 'Share your link',
     description:
-      'Fast two-column product grids, instant search, category filters, and crisp product sheets engineered for phones.',
-    span: 'md:col-span-1 lg:col-span-5',
-    highlight: 'Sub-second catalog browsing',
+      'Send your store link across WhatsApp, social bios, and regular buyers.',
   },
   {
     index: '04',
-    icon: Palette,
-    title: 'Four curated layouts',
+    icon: MessageCircle,
+    title: 'Take WhatsApp orders',
     description:
-      'Switch anytime between Minimal, Modern Commerce, Boutique, and Market with matched typography and accent colors.',
-    span: 'md:col-span-2 lg:col-span-7',
-    highlight: '4 templates · Live theme preview',
-  },
-  {
-    index: '05',
-    icon: QrCode,
-    title: 'Printable QR business card',
-    description:
-      'Generate a crisp monochrome QR card ready for counter displays, packaging inserts, and customer receipts.',
-    span: 'md:col-span-1 lg:col-span-6',
-    highlight: 'High-contrast print export',
-  },
-  {
-    index: '06',
-    icon: ShieldCheck,
-    title: 'Real-time cloud inventory',
-    description:
-      'Update stock counts and prices in seconds from your phone with automatic low-stock alerts and visitor traffic insights.',
-    span: 'md:col-span-1 lg:col-span-6',
-    highlight: 'Instant Firestore sync',
+      'Customers browse your catalog and message you directly with 0% fees.',
   },
 ];
 
 const METRICS = [
   { value: '< 2 min', label: 'Guided store launch' },
   { value: '0%', label: 'Platform order fees' },
-  { value: '4 layouts', label: 'Switch templates anytime' },
-  { value: 'Real-time', label: 'Cloud inventory sync' },
+  { value: 'Real-time', label: 'Cloud catalog sync' },
 ];
 
 const FAQS = [
   {
-    q: 'Does Tunza.shop charge a commission on my sales?',
-    a: 'No. Customers inquire and complete payment directly with you on WhatsApp or in person, with 0% transaction fees from Tunza.shop.',
+    q: 'Does Tunza.shop charge sales fees?',
+    a: 'No. Customers order directly with you on WhatsApp or in person with 0% platform fees.',
   },
   {
-    q: 'Can I manage my products from my phone?',
-    a: 'Yes. The Owner Dashboard is mobile-first so you can add product photos, update prices, adjust stock, and switch templates straight from your phone.',
+    q: 'Can I manage my store from my phone?',
+    a: 'Yes. Add product photos, update prices, and manage your catalog straight from mobile.',
   },
   {
-    q: 'What does my storefront include for customers?',
-    a: 'Every storefront includes category filters, instant search, option selection (sizes, colors, or editions), stock counts, and pre-filled WhatsApp inquiry buttons.',
+    q: 'What does my storefront include?',
+    a: 'Fast search, product options, and direct WhatsApp order buttons for every item.',
   },
   {
-    q: 'Can I pause or hide my store while updating stock?',
-    a: 'Yes. You can switch your store between Live and Draft mode with one tap inside My Store without losing any of your products.',
+    q: 'Can I pause my store anytime?',
+    a: 'Yes. Switch between Live and Draft mode in one tap without losing your products.',
   },
 ];
 
 export function MarketingPage({
   onOpenAuth,
   onOpenInfo,
-  onOpenPricing,
 }: MarketingPageProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [howItWorksOpen, setHowItWorksOpen] = useState(false);
   const [openFaqIdx, setOpenFaqIdx] = useState<number | null>(0);
-
-  const openHowItWorksCard = () => {
-    setMobileMenuOpen(false);
-    setHowItWorksOpen(true);
-  };
-
-  useEffect(() => {
-    if (!howItWorksOpen) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setHowItWorksOpen(false);
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [howItWorksOpen]);
+  const [heroPhoneFailed, setHeroPhoneFailed] = useState(false);
 
   return (
-    <div className="min-h-screen bg-white dark:bg-[#0A0A0A] text-[#111111] dark:text-[#FAFAFA] flex flex-col">
+    <div className="min-h-screen bg-[#FAFAFB] dark:bg-[#09090B] text-[#111111] dark:text-[#FAFAFA] flex flex-col">
       {/* Three-Zone Top Bar */}
-      <header className="sticky top-0 z-30 border-b border-[#E5E5E5]/80 dark:border-[#262626] bg-white/95 dark:bg-[#0A0A0A]/95 backdrop-blur-xs">
+      <header className="sticky top-0 z-30 border-b border-[#E5E5E7]/90 dark:border-[#242429] bg-white/90 dark:bg-[#09090B]/90 backdrop-blur-md">
         <div className="max-w-[1200px] mx-auto px-5 sm:px-8 lg:px-12 h-16 lg:h-[72px] flex items-center justify-between gap-8">
           <a
             href="#top"
-            className="text-[16px] whitespace-nowrap shrink-0 inline-flex items-center min-h-[44px]"
+            className="text-[17px] whitespace-nowrap shrink-0 inline-flex items-center min-h-[44px]"
           >
             <BrandWordmark />
           </a>
 
           <nav
-            className="hidden md:flex items-center gap-7 text-[14px] text-[#737373] dark:text-[#A3A3A3]"
+            className="hidden md:flex items-center gap-7 text-[14px] font-medium text-[#71717A] dark:text-[#A1A1AA]"
             aria-label="Primary"
           >
-            <button
-              type="button"
-              onClick={openHowItWorksCard}
+            <a
+              href="#how-it-works"
               className="hover:text-[#111111] dark:hover:text-[#FAFAFA] transition-colors whitespace-nowrap shrink-0 py-1"
             >
               How it works
-            </button>
-            <a
-              href="#features"
-              className="hover:text-[#111111] dark:hover:text-[#FAFAFA] transition-colors whitespace-nowrap shrink-0 py-1"
-            >
-              Features
             </a>
-            <button
-              type="button"
-              onClick={onOpenPricing}
-              className="hover:text-[#111111] dark:hover:text-[#FAFAFA] transition-colors whitespace-nowrap shrink-0 py-1"
-            >
-              Pricing
-            </button>
             <a
               href="#faq"
               className="hover:text-[#111111] dark:hover:text-[#FAFAFA] transition-colors whitespace-nowrap shrink-0 py-1"
@@ -182,27 +121,27 @@ export function MarketingPage({
             </button>
           </nav>
 
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
             <button
               type="button"
               onClick={() => onOpenAuth('login')}
-              className="hidden sm:inline-flex min-h-[44px] items-center text-[14px] font-medium text-[#737373] dark:text-[#A3A3A3] hover:text-[#111111] dark:hover:text-[#FAFAFA] transition-colors whitespace-nowrap shrink-0 px-3"
+              className="hidden sm:inline-flex min-h-[40px] items-center text-[14px] font-medium text-[#52525B] dark:text-[#A1A1AA] hover:text-[#111111] dark:hover:text-[#FAFAFA] transition-colors whitespace-nowrap shrink-0 px-3"
             >
               Log in
             </button>
             <button
               type="button"
               onClick={() => onOpenAuth('signup')}
-              className="min-h-[40px] px-5 py-2 text-[13px] sm:text-[14px] font-medium bg-[#111111] text-white dark:bg-[#FAFAFA] dark:text-[#111111] rounded-full hover:opacity-85 transition-opacity whitespace-nowrap shrink-0"
+              className="min-h-[40px] px-4 sm:px-5 py-2 text-[13px] sm:text-[14px] font-medium bg-[#111111] text-white dark:bg-[#FAFAFA] dark:text-[#111111] rounded-full hover:opacity-88 transition-opacity whitespace-nowrap shrink-0 shadow-[0_1px_2px_rgba(0,0,0,0.08)]"
             >
-              Start free trial
+              Get Started Free
             </button>
             <button
               type="button"
               onClick={() => setMobileMenuOpen((prev) => !prev)}
               aria-label="Toggle navigation menu"
               aria-expanded={mobileMenuOpen}
-              className="md:hidden min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-full border border-[#E5E5E5] dark:border-[#262626]"
+              className="md:hidden min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-full border border-[#E5E5E7] dark:border-[#242429] bg-white dark:bg-[#131316]"
             >
               {mobileMenuOpen ? (
                 <X className="w-4 h-4" />
@@ -221,37 +160,20 @@ export function MarketingPage({
               animate={{ opacity: 1, height: 'auto' }}
               exit={{ opacity: 0, height: 0 }}
               transition={{ duration: 0.22 }}
-              className="md:hidden overflow-hidden border-t border-[#E5E5E5]/80 dark:border-[#262626] bg-white dark:bg-[#0A0A0A]"
+              className="md:hidden overflow-hidden border-t border-[#E5E5E7]/80 dark:border-[#242429] bg-white dark:bg-[#09090B]"
             >
               <div className="px-5 py-4 space-y-1 text-[15px]">
-                <button
-                  type="button"
-                  onClick={openHowItWorksCard}
-                  className="w-full min-h-[44px] text-left px-2 text-[#737373] hover:text-[#111111] dark:hover:text-[#FAFAFA]"
+                <a
+                  href="#how-it-works"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="flex items-center min-h-[44px] px-2 text-[#52525B] dark:text-[#A1A1AA] hover:text-[#111111] dark:hover:text-[#FAFAFA]"
                 >
                   How it works
-                </button>
-                <a
-                  href="#features"
-                  onClick={() => setMobileMenuOpen(false)}
-                  className="flex items-center min-h-[44px] px-2 text-[#737373] hover:text-[#111111] dark:hover:text-[#FAFAFA]"
-                >
-                  Features
                 </a>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMobileMenuOpen(false);
-                    onOpenPricing();
-                  }}
-                  className="w-full min-h-[44px] text-left px-2 text-[#737373] hover:text-[#111111] dark:hover:text-[#FAFAFA]"
-                >
-                  Pricing
-                </button>
                 <a
                   href="#faq"
                   onClick={() => setMobileMenuOpen(false)}
-                  className="flex items-center min-h-[44px] px-2 text-[#737373] hover:text-[#111111] dark:hover:text-[#FAFAFA]"
+                  className="flex items-center min-h-[44px] px-2 text-[#52525B] dark:text-[#A1A1AA] hover:text-[#111111] dark:hover:text-[#FAFAFA]"
                 >
                   FAQ
                 </a>
@@ -261,7 +183,7 @@ export function MarketingPage({
                     setMobileMenuOpen(false);
                     onOpenInfo('help');
                   }}
-                  className="w-full min-h-[44px] text-left px-2 text-[#737373] hover:text-[#111111] dark:hover:text-[#FAFAFA]"
+                  className="w-full min-h-[44px] text-left px-2 text-[#52525B] dark:text-[#A1A1AA] hover:text-[#111111] dark:hover:text-[#FAFAFA]"
                 >
                   Help &amp; Policies
                 </button>
@@ -271,7 +193,7 @@ export function MarketingPage({
                     setMobileMenuOpen(false);
                     onOpenAuth('login');
                   }}
-                  className="w-full min-h-[44px] text-left px-2 font-medium border-t border-[#E5E5E5]/70 dark:border-[#262626] mt-2 pt-2"
+                  className="w-full min-h-[44px] text-left px-2 font-medium border-t border-[#E5E5E7]/70 dark:border-[#242429] mt-2 pt-2"
                 >
                   Log in
                 </button>
@@ -282,98 +204,133 @@ export function MarketingPage({
       </header>
 
       <main id="top" className="flex-1">
-        {/* Hero Section */}
-        <section className="max-w-[1200px] mx-auto px-5 sm:px-8 lg:px-12 pt-14 sm:pt-24 lg:pt-28 pb-16 sm:pb-24">
-          <motion.div
-            initial={{ opacity: 0, y: 16 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
-            className="max-w-3xl mx-auto text-center space-y-6 sm:space-y-7"
-          >
-            <p className="text-[13px] sm:text-sm font-medium text-[#737373] dark:text-[#A3A3A3]">
-              Minimalist commerce <span aria-hidden="true">·</span> 7-day free trial
-            </p>
-            <h1 className="text-[clamp(2.35rem,4.8vw,4rem)] leading-[1.06] font-semibold tracking-[-0.035em] [text-wrap:balance]">
-              Your business deserves its own online store.
-            </h1>
-            <p className="text-base sm:text-lg lg:text-[19px] leading-[1.6] font-normal text-[#737373] dark:text-[#A3A3A3] max-w-[580px] mx-auto">
-              <BrandWordmark className="font-medium" /> gives independent businesses a clean storefront, real-time inventory management, and direct WhatsApp inquiries in minutes.
-            </p>
+        {/* Hero Section with Subtle Radial Shade & Storefront Showcase */}
+        <section className="relative overflow-hidden border-b border-[#E5E5E7]/80 dark:border-[#242429]">
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_80%_60%_at_50%_-10%,rgba(15,23,42,0.06),transparent_70%)] dark:bg-[radial-gradient(ellipse_80%_60%_at_50%_-10%,rgba(255,255,255,0.07),transparent_70%)]"
+          />
 
-            <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-3.5 pt-2 sm:pt-3">
-              <button
-                type="button"
-                onClick={() => onOpenAuth('signup')}
-                className="min-h-[48px] inline-flex items-center justify-center gap-2 px-7 py-3 text-[15px] font-medium bg-[#111111] text-white dark:bg-[#FAFAFA] dark:text-[#111111] rounded-full hover:opacity-85 transition-opacity whitespace-nowrap shrink-0"
-              >
-                <span>Start free trial</span>
-                <ChevronRight className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                onClick={openHowItWorksCard}
-                className="min-h-[48px] inline-flex items-center justify-center gap-2 px-7 py-3 text-[15px] font-medium bg-white dark:bg-[#141416] text-[#111111] dark:text-[#FAFAFA] border border-[#E5E5E5] dark:border-[#262626] rounded-full hover:bg-[#F5F5F7] dark:hover:bg-[#1C1C1E] transition-colors whitespace-nowrap shrink-0"
-              >
-                <span>See how it works</span>
-              </button>
-            </div>
-          </motion.div>
-
-          {/* Metrics Proof Strip */}
-          <div className="mt-16 sm:mt-20 pt-10 sm:pt-12 border-t border-[#E5E5E5]/80 dark:border-[#262626] grid grid-cols-2 lg:grid-cols-4 gap-x-6 gap-y-8 sm:gap-10">
-            {METRICS.map((item, idx) => (
+          <div className="relative max-w-[1200px] mx-auto px-5 sm:px-8 lg:px-12 pt-10 sm:pt-14 lg:pt-16 pb-14 sm:pb-20">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-end">
+              {/* Left Column: Clean Editorial Headline & Action */}
               <motion.div
-                key={item.label}
-                initial={{ opacity: 0, y: 10 }}
-                whileInView={{ opacity: 1, y: 0 }}
-                viewport={{ once: true, amount: 0.4 }}
-                transition={{ delay: idx * 0.06, duration: 0.35 }}
-                className="space-y-1.5"
+                initial={{ opacity: 0, y: 14 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
+                className="lg:col-span-5 space-y-6 pb-4 lg:pb-20"
               >
-                <p className="text-2xl sm:text-3xl font-semibold tracking-[-0.03em] tabular-nums">
-                  {item.value}
+                <h1 className="text-[clamp(2.45rem,4.4vw,3.85rem)] leading-[1.06] font-semibold tracking-[-0.035em] [text-wrap:balance]">
+                  Your business deserves its own{' '}
+                  <span className="font-serif italic font-normal text-[#3F3F46] dark:text-[#D4D4D8]">
+                    online store.
+                  </span>
+                </h1>
+
+                <p className="text-base sm:text-[18px] leading-[1.6] text-[#52525B] dark:text-[#A1A1AA] max-w-[440px]">
+                  <BrandWordmark className="font-semibold" /> gives your shop a live catalog and direct WhatsApp orders in minutes.
                 </p>
-                <p className="text-[13px] sm:text-sm text-[#737373] dark:text-[#A3A3A3]">
-                  {item.label}
-                </p>
+
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => onOpenAuth('signup')}
+                    className="min-h-[48px] inline-flex items-center justify-center gap-2 px-7 py-3 text-[15px] font-medium bg-[#111111] text-white dark:bg-[#FAFAFA] dark:text-[#111111] rounded-full hover:opacity-88 transition-opacity whitespace-nowrap shrink-0 shadow-[0_6px_20px_rgba(0,0,0,0.14)]"
+                  >
+                    <span>Get Started Free</span>
+                    <ArrowRight className="w-4 h-4" />
+                  </button>
+                  <a
+                    href="#how-it-works"
+                    className="min-h-[48px] inline-flex items-center justify-center gap-2 px-7 py-3 text-[15px] font-medium bg-white dark:bg-[#131316] text-[#111111] dark:text-[#FAFAFA] border border-[#E5E5E7] dark:border-[#242429] rounded-full hover:bg-[#F4F4F5] dark:hover:bg-[#1B1B1F] transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <span>How it works</span>
+                  </a>
+                </div>
               </motion.div>
-            ))}
+
+              {/* Right Column: Enlarged Mobile Storefront Visual */}
+              <motion.div
+                initial={{ opacity: 0, y: 18 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ delay: 0.08, duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
+                className="lg:col-span-7 relative flex justify-center lg:justify-end self-end"
+              >
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-x-6 top-2 bottom-0 rounded-full bg-[radial-gradient(circle_at_50%_48%,rgba(17,17,17,0.06),transparent_70%)] dark:bg-[radial-gradient(circle_at_50%_48%,rgba(255,255,255,0.08),transparent_70%)]"
+                />
+                {!heroPhoneFailed ? (
+                  <img
+                    src="/assets/aistudio/b8c75e2c-4ae3-48a7-be36-a97819c07864_removalai_preview_13e99679.png"
+                    alt="Hand holding a smartphone displaying a mobile Tunza.shop storefront"
+                    referrerPolicy="no-referrer"
+                    onError={() => setHeroPhoneFailed(true)}
+                    className="relative z-10 block w-full max-w-[490px] sm:max-w-[580px] lg:max-w-[680px] h-auto object-contain object-bottom select-none drop-shadow-[0_20px_38px_rgba(0,0,0,0.14)] dark:drop-shadow-[0_24px_42px_rgba(0,0,0,0.5)]"
+                  />
+                ) : (
+                  <div className="relative z-10 w-full max-w-[340px] h-[400px] rounded-t-3xl border border-b-0 border-[#E4E4E7] dark:border-[#27272A] bg-white/70 dark:bg-[#131316]/70 flex flex-col items-center justify-center gap-3 text-[#71717A] dark:text-[#A1A1AA]">
+                    <Store className="w-8 h-8" />
+                    <span className="text-sm font-medium">Tunza.shop Mobile Storefront</span>
+                  </div>
+                )}
+              </motion.div>
+            </div>
+
+            {/* Clean Outlined Metrics Strip */}
+            <div className="relative z-20 border border-[#E4E4E7] dark:border-[#27272A] rounded-2xl grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-[#E4E4E7] dark:divide-[#27272A]">
+              {METRICS.map((item, idx) => (
+                <motion.div
+                  key={item.label}
+                  initial={{ opacity: 0, y: 8 }}
+                  whileInView={{ opacity: 1, y: 0 }}
+                  viewport={{ once: true, amount: 0.4 }}
+                  transition={{ delay: idx * 0.05, duration: 0.35 }}
+                  className="px-6 py-5 sm:py-6 space-y-1"
+                >
+                  <p className="text-2xl sm:text-[28px] font-semibold tracking-[-0.03em] tabular-nums text-[#111111] dark:text-[#FAFAFA]">
+                    {item.value}
+                  </p>
+                  <p className="text-xs sm:text-sm text-[#71717A] dark:text-[#A1A1AA]">
+                    {item.label}
+                  </p>
+                </motion.div>
+              ))}
+            </div>
           </div>
         </section>
 
-        {/* Capabilities Bento Section */}
+        {/* Clean How It Works Cards */}
         <section
-          id="features"
-          className="bg-[#F5F5F7]/70 dark:bg-[#111111] border-t border-[#E5E5E5]/70 dark:border-[#262626]"
+          id="how-it-works"
+          className="bg-[#F4F4F6]/80 dark:bg-[#09090B] border-b border-[#E5E5E7]/80 dark:border-[#242429]"
         >
-          <div className="max-w-[1200px] mx-auto px-5 sm:px-8 lg:px-12 py-20 sm:py-24 lg:py-28">
+          <div className="max-w-[1200px] mx-auto px-5 sm:px-8 lg:px-12 py-16 sm:py-24">
             <motion.div
               initial={{ opacity: 0, y: 12 }}
               whileInView={{ opacity: 1, y: 0 }}
               viewport={{ once: true, amount: 0.3 }}
               transition={{ duration: 0.4 }}
-              className="flex flex-col lg:flex-row lg:items-end justify-between gap-6 mb-12 sm:mb-14"
+              className="max-w-xl space-y-2.5 mb-10 sm:mb-12"
             >
-              <div className="max-w-xl space-y-3">
-                <p className="text-[13px] font-medium text-[#737373] dark:text-[#A3A3A3]">
-                  Capabilities
-                </p>
-                <h2 className="text-[clamp(1.75rem,3.2vw,2.75rem)] font-semibold tracking-[-0.03em] leading-[1.1] [text-wrap:balance]">
-                  Built to sell cleanly on every screen.
-                </h2>
-              </div>
-              <p className="text-[15px] leading-relaxed text-[#737373] dark:text-[#A3A3A3] max-w-md">
-                Everything independent merchants need to organize products, customize their storefront, and turn mobile visitors into WhatsApp conversations.
+              <p className="text-[13px] font-medium text-[#71717A] dark:text-[#A1A1AA]">
+                How it works
               </p>
+              <h2 className="text-[clamp(1.75rem,3.2vw,2.65rem)] font-semibold tracking-[-0.03em] leading-[1.1] [text-wrap:balance]">
+                From setup to orders in{' '}
+                <span className="font-serif italic font-normal text-[#3F3F46] dark:text-[#D4D4D8]">
+                  four steps.
+                </span>
+              </h2>
             </motion.div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-12 gap-5 lg:gap-6">
-              {FEATURES.map((feat, idx) => {
-                const Icon = feat.icon;
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-5 lg:gap-6">
+              {HOW_IT_WORKS_STEPS.map((step, idx) => {
+                const Icon = step.icon;
                 return (
                   <motion.article
-                    key={feat.title}
-                    initial={{ opacity: 0, y: 14 }}
+                    key={step.index}
+                    initial={{ opacity: 0, y: 12 }}
                     whileInView={{ opacity: 1, y: 0 }}
                     viewport={{ once: true, amount: 0.2 }}
                     transition={{
@@ -381,31 +338,25 @@ export function MarketingPage({
                       duration: 0.35,
                       ease: [0.16, 1, 0.3, 1],
                     }}
-                    className={`${feat.span} bg-white dark:bg-[#141416] border border-[#E5E5E5]/85 dark:border-[#262626] rounded-2xl p-7 sm:p-8 flex flex-col justify-between gap-6 transition-colors hover:border-[#D4D4D8] dark:hover:border-[#3F3F46]`}
+                    className="bg-white dark:bg-[#131316] border border-[#E5E5E7] dark:border-[#242429] hover:border-[#D4D4D8] dark:hover:border-[#34343B] rounded-2xl p-6 sm:p-8 shadow-[0_1px_2px_rgba(0,0,0,0.03),0_10px_28px_rgba(0,0,0,0.035)] dark:shadow-[0_1px_2px_rgba(0,0,0,0.28),0_14px_36px_rgba(0,0,0,0.3)] space-y-4 transition-colors"
                   >
-                    <div className="space-y-5">
-                      <div className="flex items-center justify-between gap-4">
-                        <span className="text-xs font-mono tabular-nums text-[#737373] dark:text-[#A3A3A3]">
-                          {feat.index}.
-                        </span>
-                        <div className="w-10 h-10 rounded-xl bg-[#F5F5F7] dark:bg-[#222225] flex items-center justify-center shrink-0">
-                          <Icon className="w-5 h-5 stroke-[1.6] text-[#111111] dark:text-[#FAFAFA]" />
-                        </div>
-                      </div>
-
-                      <div className="space-y-2.5">
-                        <h3 className="text-lg sm:text-[19px] font-semibold tracking-[-0.02em] leading-snug">
-                          {feat.title}
-                        </h3>
-                        <p className="text-[14px] sm:text-[15px] leading-[1.65] text-[#737373] dark:text-[#A3A3A3]">
-                          {feat.description}
-                        </p>
-                      </div>
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="w-10 h-10 rounded-xl bg-[#F4F4F5] dark:bg-[#1B1B1F] border border-[#E5E5E7]/80 dark:border-[#2B2B31] flex items-center justify-center text-[#111111] dark:text-[#FAFAFA]">
+                        <Icon className="w-4 h-4 stroke-[1.75]" />
+                      </span>
+                      <span className="text-xs font-mono tabular-nums text-[#71717A] dark:text-[#A1A1AA]">
+                        {step.index}
+                      </span>
                     </div>
 
-                    <p className="pt-4 border-t border-[#E5E5E5]/70 dark:border-[#262626] text-xs text-[#737373] dark:text-[#A3A3A3]">
-                      {feat.highlight}
-                    </p>
+                    <div className="space-y-2">
+                      <h3 className="text-lg sm:text-[19px] font-semibold tracking-[-0.02em] leading-snug text-[#111111] dark:text-[#FAFAFA]">
+                        {step.title}
+                      </h3>
+                      <p className="text-[14px] sm:text-[15px] leading-[1.65] text-[#52525B] dark:text-[#A1A1AA]">
+                        {step.description}
+                      </p>
+                    </div>
                   </motion.article>
                 );
               })}
@@ -416,52 +367,45 @@ export function MarketingPage({
         {/* FAQ Section */}
         <section
           id="faq"
-          className="bg-white dark:bg-[#0A0A0A] border-t border-[#E5E5E5]/70 dark:border-[#262626]"
+          className="bg-white dark:bg-[#0C0C0F] border-b border-[#E5E5E7]/80 dark:border-[#242429]"
         >
-          <div className="max-w-[1200px] mx-auto px-5 sm:px-8 lg:px-12 py-20 sm:py-24 lg:py-28 grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-16 items-start">
-            <div className="lg:col-span-5 lg:sticky lg:top-28 space-y-4">
-              <p className="text-[13px] font-medium text-[#737373] dark:text-[#A3A3A3]">
-                Questions
+          <div className="max-w-[1200px] mx-auto px-5 sm:px-8 lg:px-12 py-16 sm:py-24 grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-16 items-start">
+            <div className="lg:col-span-5 lg:sticky lg:top-28 space-y-3.5">
+              <p className="text-[13px] font-medium text-[#71717A] dark:text-[#A1A1AA]">
+                FAQ
               </p>
               <h2 className="text-[clamp(1.75rem,3vw,2.5rem)] font-semibold tracking-[-0.03em] leading-[1.12] [text-wrap:balance]">
-                Common questions, clear answers.
+                Common questions,{' '}
+                <span className="font-serif italic font-normal text-[#3F3F46] dark:text-[#D4D4D8]">
+                  clear answers.
+                </span>
               </h2>
-              <p className="text-[15px] leading-relaxed text-[#737373] dark:text-[#A3A3A3] max-w-sm">
-                Everything you need to know about launching your catalog, pricing, and taking orders on WhatsApp.
-              </p>
               <div className="pt-1 flex flex-wrap items-center gap-5">
                 <button
                   type="button"
-                  onClick={onOpenPricing}
+                  onClick={() => onOpenInfo('help')}
                   className="min-h-[44px] inline-flex items-center gap-1.5 text-[14px] font-medium text-[#111111] dark:text-[#FAFAFA] underline underline-offset-4 hover:opacity-70 transition-opacity whitespace-nowrap"
                 >
-                  <span>Compare plans</span>
-                  <ChevronRight className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onOpenInfo('help')}
-                  className="min-h-[44px] inline-flex items-center gap-1.5 text-[14px] font-medium text-[#737373] hover:text-[#111111] dark:hover:text-[#FAFAFA] transition-colors whitespace-nowrap"
-                >
                   <span>Open Help &amp; Support</span>
+                  <ChevronRight className="w-4 h-4" />
                 </button>
               </div>
             </div>
 
-            <div className="lg:col-span-7 divide-y divide-[#E5E5E5] dark:divide-[#262626] bg-white dark:bg-[#141416] border border-[#E5E5E5]/85 dark:border-[#262626] rounded-2xl overflow-hidden">
+            <div className="lg:col-span-7 divide-y divide-[#E5E5E7] dark:divide-[#242429] bg-[#FAFAFB] dark:bg-[#131316] border border-[#E5E5E7] dark:border-[#242429] rounded-2xl shadow-[0_1px_2px_rgba(0,0,0,0.03),0_12px_32px_rgba(0,0,0,0.04)] dark:shadow-[0_1px_2px_rgba(0,0,0,0.28),0_16px_40px_rgba(0,0,0,0.35)] overflow-hidden">
               {FAQS.map((item, idx) => {
                 const isOpen = openFaqIdx === idx;
                 return (
-                  <div key={item.q}>
+                  <div key={item.q} className="bg-white dark:bg-[#131316]">
                     <button
                       type="button"
                       onClick={() => setOpenFaqIdx(isOpen ? null : idx)}
                       aria-expanded={isOpen}
-                      className="w-full min-h-[60px] px-6 sm:px-7 py-5 flex items-center justify-between gap-6 text-left text-[15px] sm:text-base font-medium hover:bg-[#F5F5F7]/50 dark:hover:bg-[#1A1A1D] transition-colors"
+                      className="w-full min-h-[62px] px-6 sm:px-7 py-5 flex items-center justify-between gap-6 text-left text-[15px] sm:text-base font-medium hover:bg-[#FAFAFB] dark:hover:bg-[#18181C] transition-colors"
                     >
                       <span>{item.q}</span>
                       <ChevronDown
-                        className={`w-4 h-4 shrink-0 text-[#737373] transition-transform duration-200 ${
+                        className={`w-4 h-4 shrink-0 text-[#71717A] transition-transform duration-200 ${
                           isOpen ? 'rotate-180' : ''
                         }`}
                       />
@@ -475,7 +419,7 @@ export function MarketingPage({
                           transition={{ duration: 0.22 }}
                           className="overflow-hidden"
                         >
-                          <p className="px-6 sm:px-7 pb-6 text-[14px] sm:text-[15px] text-[#737373] dark:text-[#A3A3A3] leading-[1.65]">
+                          <p className="px-6 sm:px-7 pb-6 text-[14px] sm:text-[15px] text-[#52525B] dark:text-[#A1A1AA] leading-[1.65]">
                             {item.a}
                           </p>
                         </motion.div>
@@ -488,81 +432,66 @@ export function MarketingPage({
           </div>
         </section>
 
-        {/* Final Call to Action */}
-        <section className="bg-[#F5F5F7]/70 dark:bg-[#111111] border-t border-[#E5E5E5]/70 dark:border-[#262626]">
-          <div className="max-w-[1200px] mx-auto px-5 sm:px-8 lg:px-12 py-20 sm:py-24 flex flex-col md:flex-row md:items-center justify-between gap-8">
-            <div className="max-w-xl space-y-2.5">
-              <h2 className="text-[clamp(1.65rem,3vw,2.35rem)] font-semibold tracking-[-0.03em] leading-[1.15]">
-                Open your store today.
-              </h2>
-              <p className="text-[15px] sm:text-base leading-relaxed text-[#737373] dark:text-[#A3A3A3]">
-                Claim your custom .tunza.shop link and start sharing inventory in minutes.
-              </p>
-            </div>
-            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3.5 shrink-0">
-              <button
-                type="button"
-                onClick={onOpenPricing}
-                className="min-h-[48px] inline-flex items-center justify-center gap-2 px-6 py-3 text-[15px] font-medium bg-white dark:bg-[#141416] border border-[#E5E5E5] dark:border-[#262626] rounded-full hover:bg-[#F5F5F7] dark:hover:bg-[#1C1C1E] transition-colors whitespace-nowrap shrink-0"
-              >
-                <span>See pricing</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => onOpenAuth('signup')}
-                className="min-h-[48px] inline-flex items-center justify-center gap-2 px-7 py-3 text-[15px] font-medium bg-[#111111] text-white dark:bg-[#FAFAFA] dark:text-[#111111] rounded-full hover:opacity-85 transition-opacity whitespace-nowrap shrink-0"
-              >
-                <span>Start free trial</span>
-                <ChevronRight className="w-4 h-4" />
-              </button>
+        {/* Elevated Final Call to Action */}
+        <section className="bg-[#FAFAFB] dark:bg-[#09090B]">
+          <div className="max-w-[1200px] mx-auto px-5 sm:px-8 lg:px-12 py-16 sm:py-24">
+            <div className="relative overflow-hidden rounded-3xl bg-[#111111] dark:bg-[#16161A] text-white border border-[#242429] p-8 sm:p-12 lg:p-14 shadow-[0_12px_40px_rgba(0,0,0,0.14)] flex flex-col md:flex-row md:items-center justify-between gap-8">
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top_right,rgba(255,255,255,0.12),transparent_60%)]"
+              />
+              <div className="relative max-w-xl space-y-2.5">
+                <h2 className="text-[clamp(1.75rem,3vw,2.45rem)] font-semibold tracking-[-0.03em] leading-[1.15]">
+                  Open your{' '}
+                  <span className="font-serif italic font-normal text-[#E4E4E7]">
+                    storefront
+                  </span>{' '}
+                  today.
+                </h2>
+                <p className="text-[15px] sm:text-base leading-relaxed text-[#A1A1AA]">
+                  Claim your .tunza.shop link in minutes.
+                </p>
+              </div>
+              <div className="relative flex flex-col sm:flex-row items-stretch sm:items-center gap-3.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => onOpenAuth('signup')}
+                  className="min-h-[48px] inline-flex items-center justify-center gap-2 px-7 py-3 text-[15px] font-medium bg-white text-[#111111] rounded-full hover:opacity-90 transition-opacity whitespace-nowrap shrink-0"
+                >
+                  <span>Get Started Free</span>
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+              </div>
             </div>
           </div>
         </section>
       </main>
 
-      {/* Complete SaaS Footer */}
-      <footer className="bg-white dark:bg-[#0A0A0A] border-t border-[#E5E5E5]/80 dark:border-[#262626]">
+      {/* Quiet Editorial Footer */}
+      <footer className="bg-white dark:bg-[#09090B] border-t border-[#E5E5E7]/90 dark:border-[#242429]">
         <div className="max-w-[1200px] mx-auto px-5 sm:px-8 lg:px-12 py-14 sm:py-20">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-10 lg:gap-12">
-            <div className="space-y-3 sm:col-span-2 lg:col-span-5">
-              <a href="#top" className="text-[16px] inline-block">
+            <div className="space-y-3 sm:col-span-2 lg:col-span-6">
+              <a href="#top" className="text-[17px] inline-block">
                 <BrandWordmark />
               </a>
-              <p className="text-[13px] sm:text-[14px] leading-relaxed text-[#737373] dark:text-[#A3A3A3] max-w-sm">
-                Minimalist online inventory storefronts and WhatsApp inquiries for independent businesses.
+              <p className="text-[13px] sm:text-[14px] leading-relaxed text-[#71717A] dark:text-[#A1A1AA] max-w-xs">
+                Simple online storefronts and WhatsApp orders for independent shops.
               </p>
             </div>
 
-            <div className="space-y-3.5 lg:col-span-2">
-              <h3 className="text-[13px] font-medium text-[#111111] dark:text-[#FAFAFA]">
+            <div className="space-y-3.5 lg:col-span-3">
+              <h3 className="text-[13px] font-semibold text-[#111111] dark:text-[#FAFAFA]">
                 Platform
               </h3>
-              <ul className="space-y-2.5 text-[13px] text-[#737373] dark:text-[#A3A3A3]">
-                <li>
-                  <button
-                    type="button"
-                    onClick={openHowItWorksCard}
-                    className="hover:text-[#111111] dark:hover:text-[#FAFAFA] transition-colors text-left py-0.5"
-                  >
-                    How it works
-                  </button>
-                </li>
+              <ul className="space-y-2.5 text-[13px] text-[#71717A] dark:text-[#A1A1AA]">
                 <li>
                   <a
-                    href="#features"
+                    href="#how-it-works"
                     className="hover:text-[#111111] dark:hover:text-[#FAFAFA] transition-colors inline-block py-0.5"
                   >
-                    Features
+                    How it works
                   </a>
-                </li>
-                <li>
-                  <button
-                    type="button"
-                    onClick={onOpenPricing}
-                    className="hover:text-[#111111] dark:hover:text-[#FAFAFA] transition-colors text-left py-0.5"
-                  >
-                    Pricing
-                  </button>
                 </li>
                 <li>
                   <a
@@ -584,30 +513,11 @@ export function MarketingPage({
               </ul>
             </div>
 
-            <div className="space-y-3.5 lg:col-span-2">
-              <h3 className="text-[13px] font-medium text-[#111111] dark:text-[#FAFAFA]">
-                Templates
-              </h3>
-              <ul className="space-y-2.5 text-[13px] text-[#737373] dark:text-[#A3A3A3]">
-                {STORE_TEMPLATES.map((tpl) => (
-                  <li key={tpl.id}>
-                    <button
-                      type="button"
-                      onClick={() => onOpenAuth('signup')}
-                      className="hover:text-[#111111] dark:hover:text-[#FAFAFA] transition-colors text-left py-0.5"
-                    >
-                      {tpl.name}
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </div>
-
             <div className="space-y-3.5 lg:col-span-3">
-              <h3 className="text-[13px] font-medium text-[#111111] dark:text-[#FAFAFA]">
+              <h3 className="text-[13px] font-semibold text-[#111111] dark:text-[#FAFAFA]">
                 Legal &amp; Safety
               </h3>
-              <ul className="space-y-2.5 text-[13px] text-[#737373] dark:text-[#A3A3A3]">
+              <ul className="space-y-2.5 text-[13px] text-[#71717A] dark:text-[#A1A1AA]">
                 <li>
                   <button
                     type="button"
@@ -648,92 +558,14 @@ export function MarketingPage({
             </div>
           </div>
 
-          <div className="mt-14 pt-7 border-t border-[#E5E5E5]/70 dark:border-[#262626] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-[13px] text-[#737373] dark:text-[#A3A3A3]">
+          <div className="mt-14 pt-7 border-t border-[#E5E5E7]/80 dark:border-[#242429] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-[13px] text-[#71717A] dark:text-[#A1A1AA]">
             <p>
               © 2026 <BrandWordmark className="font-medium" />. All rights reserved.
             </p>
-            <p>Independent commerce, simplified.</p>
+            <p className="font-serif italic">Independent commerce, simplified.</p>
           </div>
         </div>
       </footer>
-
-      {/* How It Works Modal Card */}
-      <AnimatePresence>
-        {howItWorksOpen && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.2 }}
-            className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-6 bg-black/50 backdrop-blur-[2px]"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="how-it-works-card-title"
-            onClick={() => setHowItWorksOpen(false)}
-          >
-            <motion.div
-              initial={{ opacity: 0, y: 24, scale: 0.98 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 16, scale: 0.98 }}
-              transition={{ duration: 0.26, ease: [0.16, 1, 0.3, 1] }}
-              onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-4xl bg-white dark:bg-[#141416] border-t sm:border border-[#E5E5E5] dark:border-[#262626] rounded-t-2xl sm:rounded-2xl apple-card overflow-hidden max-h-[92dvh] flex flex-col"
-            >
-              <div className="px-5 sm:px-7 py-4 sm:py-5 border-b border-[#E5E5E5]/80 dark:border-[#262626] flex items-center justify-between gap-4 shrink-0">
-                <div className="min-w-0">
-                  <p className="text-[12px] font-medium text-[#737373]">
-                    How it works
-                  </p>
-                  <h2
-                    id="how-it-works-card-title"
-                    className="text-base sm:text-lg font-semibold tracking-[-0.02em] truncate"
-                  >
-                    From setup to your first WhatsApp inquiry
-                  </h2>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setHowItWorksOpen(false)}
-                  aria-label="Close how it works card"
-                  className="min-w-[44px] min-h-[44px] inline-flex items-center justify-center text-[#737373] hover:text-[#111111] dark:hover:text-[#FAFAFA] rounded-full hover:bg-[#F5F5F7] dark:hover:bg-[#1C1C1E] transition-colors shrink-0"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-
-              <div className="p-5 sm:p-7 overflow-y-auto flex-1">
-                <AppWorkflowShowcase />
-              </div>
-
-              <div className="px-5 sm:px-7 py-4 border-t border-[#E5E5E5]/80 dark:border-[#262626] flex flex-col sm:flex-row sm:items-center justify-between gap-3 shrink-0 pb-safe">
-                <p className="text-xs text-[#737373]">
-                  Select any step to inspect how Tunza.shop works.
-                </p>
-                <div className="flex items-center gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() => setHowItWorksOpen(false)}
-                    className="min-h-[44px] px-4 py-2 text-xs font-medium border border-[#E5E5E5] dark:border-[#262626] rounded-full text-[#737373] hover:text-[#111111] dark:hover:text-[#FAFAFA] transition-colors whitespace-nowrap"
-                  >
-                    Close
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setHowItWorksOpen(false);
-                      onOpenAuth('signup');
-                    }}
-                    className="min-h-[44px] inline-flex items-center gap-1.5 px-5 py-2 text-xs font-medium bg-[#111111] text-white dark:bg-[#FAFAFA] dark:text-[#111111] rounded-full hover:opacity-85 transition-opacity whitespace-nowrap"
-                  >
-                    <span>Start free trial</span>
-                    <ChevronRight className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </div>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
     </div>
   );
 }

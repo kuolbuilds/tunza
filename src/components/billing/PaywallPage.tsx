@@ -14,13 +14,12 @@ import {
 } from '../../types/tunza';
 import {
   COUNTRY_CATALOG,
-  PLAN_ORDER,
+  DEFAULT_PLANS,
+  computeAnnualSavings,
+  formatBillingMoney,
   normalizeBillingCountry,
 } from '../../lib/billingConfig';
-import {
-  manageStoreSubscriptionRemote,
-  startStoreFreeTrialRemote,
-} from '../../lib/tunzaBilling';
+import { manageStoreSubscriptionRemote } from '../../lib/tunzaBilling';
 import { BrandWordmark } from '../common/BrandWordmark';
 import { PlanCardsTriad } from '../common/PlanCardsTriad';
 
@@ -32,7 +31,7 @@ interface PaywallPageProps {
   subscription: StoreSubscriptionRecord | null;
   effectivePlanId: PlanId;
   entitlements: PlanEntitlements;
-  trialEligibility: TrialEligibilityRecord | null;
+  trialEligibility?: TrialEligibilityRecord | null;
   onClose: () => void;
   onOpenAuth: (mode: 'login' | 'signup') => void;
   onOpenCheckout: (opts: {
@@ -49,40 +48,47 @@ const REASON_COPY: Record<
   { headline: string; summary: string }
 > = {
   general: {
-    headline: 'Upgrade your store.',
-    summary: 'Unlock higher product limits, custom branding, and Mobile Money or card billing.',
+    headline: 'Upgrade to Tunza.shop Pro.',
+    summary:
+      'Unlock unlimited products, premium store customization, analytics, and Mobile Money or card billing.',
   },
   'product-limit': {
-    headline: 'You reached your product limit.',
-    summary: 'Pick a plan below to keep adding products. Your existing catalog stays safe.',
+    headline: 'You reached your Free plan limit.',
+    summary:
+      'Upgrade to Tunza.shop Pro to publish unlimited products. Your existing products stay safe.',
   },
   promos: {
     headline: 'Unlock promo pricing and badges.',
-    summary: 'Highlight sale prices and discount tags on Growth or Business.',
+    summary: 'Highlight sale prices and discount tags with Tunza.shop Pro.',
   },
   categories: {
-    headline: 'Organize products with categories.',
-    summary: 'Create custom catalog filters for shoppers on Starter and higher plans.',
+    headline: 'Organize products with custom categories.',
+    summary:
+      'Create custom catalog filters and premium categories with Tunza.shop Pro.',
   },
   branding: {
-    headline: 'Customize your storefront branding.',
-    summary: 'Unlock storefront colors, accents, and fonts on Starter and higher plans.',
+    headline: 'Unlock premium store customization.',
+    summary:
+      'Customize storefront colors, accents, and typography with Tunza.shop Pro.',
   },
   domain: {
-    headline: 'Connect your own domain.',
-    summary: 'Publish your store on a custom domain on Growth or Business.',
+    headline: 'Connect your own custom domain.',
+    summary: 'Publish your store on a branded domain with Tunza.shop Pro.',
   },
   analytics: {
-    headline: 'Unlock 30-day and 90-day analytics.',
-    summary: 'Track longer visitor and product view trends on Starter and higher plans.',
+    headline: 'Unlock extended store analytics.',
+    summary:
+      'Track long-term visitor and product view trends with Tunza.shop Pro.',
   },
   staff: {
-    headline: 'Add staff to manage your store.',
-    summary: 'Invite up to 4 team members to manage inventory on the Business plan.',
+    headline: 'Add staff to help manage your store.',
+    summary:
+      'Invite up to 4 additional staff members (5 total seats) with Tunza.shop Pro.',
   },
   expired: {
-    headline: 'Renew your subscription.',
-    summary: 'Your store reverted to Free with all products intact. Renew to restore paid tools.',
+    headline: 'Renew Tunza.shop Pro.',
+    summary:
+      'Your store reverted to Free with all products intact. Renew Pro to restore all Pro tools.',
   },
 };
 
@@ -93,7 +99,6 @@ export function PaywallPage({
   plansList,
   subscription,
   effectivePlanId,
-  trialEligibility,
   onClose,
   onOpenAuth,
   onOpenCheckout,
@@ -115,67 +120,13 @@ export function PaywallPage({
   const currency: BillingCurrencyCode =
     COUNTRY_CATALOG[country]?.defaultCurrency || 'UGX';
 
-  const isTrialing = subscription?.status === 'trialing';
-  const canStartTrial = Boolean(
-    hasStore &&
-      !trialEligibility &&
-      effectivePlanId === 'free' &&
-      (!subscription || subscription.status === 'expired' || subscription.planId === 'free')
-  );
-
+  const proPlan = activePlans.find((p) => p.id === 'pro') || DEFAULT_PLANS.pro;
+  const annualSavings = computeAnnualSavings(proPlan, country, currency);
   const copy = REASON_COPY[reason] || REASON_COPY.general;
 
-  const handleStartTrial = async () => {
-    if (!store?.id) {
-      onOpenAuth('signup');
-      return;
-    }
-    setActionError('');
-    setActionNotice('');
-    setActionBusy('trial');
-    try {
-      await startStoreFreeTrialRemote(store.id);
-      setActionNotice('7-day Growth trial activated.');
-      window.setTimeout(() => {
-        onClose();
-      }, 900);
-    } catch (err) {
-      setActionError(
-        err instanceof Error ? err.message : 'Unable to start free trial.'
-      );
-    } finally {
-      setActionBusy(null);
-    }
-  };
-
-  const handleSelectPaidPlan = async (planId: Exclude<PlanId, 'free'>) => {
+  const handleSelectPaidPlan = (planId: Exclude<PlanId, 'free'>) => {
     if (!hasStore || !store?.id) {
       onOpenAuth('signup');
-      return;
-    }
-    const isDowngrade =
-      PLAN_ORDER[planId] < PLAN_ORDER[effectivePlanId] &&
-      subscription?.status === 'active';
-    if (isDowngrade) {
-      setActionError('');
-      setActionNotice('');
-      setActionBusy(`downgrade_${planId}`);
-      try {
-        await manageStoreSubscriptionRemote({
-          storeId: store.id,
-          action: 'schedule_downgrade',
-          targetPlanId: planId,
-        });
-        setActionNotice(
-          `Switch to ${planId.charAt(0).toUpperCase() + planId.slice(1)} scheduled for next renewal.`
-        );
-      } catch (err) {
-        setActionError(
-          err instanceof Error ? err.message : 'Unable to schedule plan change.'
-        );
-      } finally {
-        setActionBusy(null);
-      }
       return;
     }
     onOpenCheckout({
@@ -244,7 +195,7 @@ export function PaywallPage({
         <div className="max-w-xl mx-auto text-center space-y-3">
           <div className="inline-flex items-center gap-1.5 text-xs font-medium text-[#737373] dark:text-[#A3A3A3]">
             <Tag className="w-3.5 h-3.5" />
-            <span>Upgrade</span>
+            <span>Upgrade to Pro</span>
           </div>
 
           <h1 className="text-[clamp(1.85rem,3.6vw,2.75rem)] font-semibold tracking-[-0.035em] leading-[1.1] [text-wrap:balance]">
@@ -278,9 +229,11 @@ export function PaywallPage({
                 }`}
               >
                 <span>Yearly</span>
-                <span className="text-[11px] text-[#737373] dark:text-[#A3A3A3]">
-                  Save 16%
-                </span>
+                {annualSavings > 0 && (
+                  <span className="text-[11px] font-semibold text-[#111111] dark:text-[#FAFAFA] tabular-nums">
+                    Save {formatBillingMoney(annualSavings, currency)}
+                  </span>
+                )}
               </button>
             </div>
 
@@ -300,7 +253,7 @@ export function PaywallPage({
         </div>
 
         {(actionError || actionNotice) && (
-          <div className="max-w-[1040px] mx-auto space-y-2">
+          <div className="max-w-[920px] mx-auto space-y-2">
             {actionError && (
               <div className="px-4 py-3 text-xs bg-white dark:bg-[#141416] border border-[#111111] dark:border-[#FAFAFA] rounded-xl">
                 {actionError}
@@ -322,12 +275,9 @@ export function PaywallPage({
           interval={interval}
           mode={hasStore ? 'billing' : 'marketing'}
           effectivePlanId={effectivePlanId}
-          isTrialing={isTrialing}
-          canStartTrial={canStartTrial}
           subscriptionStatus={subscription?.status}
           actionBusy={actionBusy}
           onSelectPaidPlan={handleSelectPaidPlan}
-          onStartTrial={handleStartTrial}
           onDowngradeFree={hasStore ? handleDowngradeFree : undefined}
           onStartFree={!hasStore ? () => onOpenAuth('signup') : undefined}
         />

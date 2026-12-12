@@ -20,9 +20,8 @@ import {
 import {
   HERO_IMAGE,
   formatPrice,
-  getStoreCategories,
 } from '../../data/mockData';
-import { formatWhatsAppLink } from '../../utils/storage';
+import { formatWhatsAppLink, sanitizeSocialUrl } from '../../utils/storage';
 import { ProductImage } from '../common/ProductImage';
 import { StoreLogo } from '../common/StoreLogo';
 import { ReportSentConfirmation } from '../common/ReportSentConfirmation';
@@ -62,8 +61,7 @@ export function StorefrontExperience({
   onProductView,
 }: StorefrontExperienceProps) {
   const [searchQuery, setSearchQuery] = useState('');
-  const [selectedCategory, setSelectedCategory] = useState<string>('All');
-  const [sortBy, setSortBy] = useState<'featured' | 'price-asc' | 'price-desc'>('featured');
+  const [sortBy, setSortBy] = useState<'default' | 'price-asc' | 'price-desc'>('default');
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   const [selectedVariant, setSelectedVariant] = useState<string>('');
 
@@ -78,31 +76,11 @@ export function StorefrontExperience({
 
   useEffect(() => {
     setSelectedProduct(null);
-    setSelectedCategory('All');
     setSearchQuery('');
   }, [store.handle]);
 
   const showWhatsappNumber = store.showWhatsappPublicly !== false;
   const allowReports = store.allowCustomerReports !== false;
-
-  const storeCategories = useMemo(
-    () => getStoreCategories(store.customCategories || [], products),
-    [store.customCategories, products]
-  );
-
-  const categories = useMemo(
-    () => (storeCategories.length > 0 ? ['All', ...storeCategories] : []),
-    [storeCategories]
-  );
-
-  useEffect(() => {
-    if (
-      selectedCategory !== 'All' &&
-      !storeCategories.includes(selectedCategory)
-    ) {
-      setSelectedCategory('All');
-    }
-  }, [selectedCategory, storeCategories]);
 
   // Custom Appearance Theme
   const bgColor = store.backgroundColor || '#FFFFFF';
@@ -124,14 +102,12 @@ export function StorefrontExperience({
         : 'font-sans';
 
   const filteredProducts = useMemo(() => {
-    const list = products.filter((p) => {
-      const matchesQuery =
-        p.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        p.description.toLowerCase().includes(searchQuery.toLowerCase());
-      const matchesCat =
-        selectedCategory === 'All' || p.category === selectedCategory;
-      return matchesQuery && matchesCat;
-    });
+    const q = searchQuery.toLowerCase();
+    const list = products.filter(
+      (p) =>
+        p.name.toLowerCase().includes(q) ||
+        p.description.toLowerCase().includes(q)
+    );
 
     if (sortBy === 'price-asc') {
       return [...list].sort((a, b) => a.price - b.price);
@@ -139,13 +115,8 @@ export function StorefrontExperience({
     if (sortBy === 'price-desc') {
       return [...list].sort((a, b) => b.price - a.price);
     }
-    return [...list].sort((a, b) => Number(b.featured) - Number(a.featured));
-  }, [products, searchQuery, selectedCategory, sortBy]);
-
-  const featuredProducts = useMemo(
-    () => products.filter((p) => p.featured).slice(0, 3),
-    [products]
-  );
+    return list;
+  }, [products, searchQuery, sortBy]);
 
   const openProductDetail = (product: Product) => {
     setSelectedProduct(product);
@@ -156,46 +127,11 @@ export function StorefrontExperience({
 
   const publicWhatsapp = showWhatsappNumber ? store.whatsapp : '';
 
-  const getProductDisplayPrice = (product: Product) => {
-    const hasPromo =
-      typeof product.promoPrice === 'number' &&
-      product.promoPrice > 0 &&
-      product.promoPrice < product.price;
-    return {
-      hasPromo,
-      effectivePrice: hasPromo ? (product.promoPrice as number) : product.price,
-      regularPrice: product.price,
-      badge: product.promoBadge?.trim() || '',
-    };
-  };
-
-  const renderPriceTag = (product: Product, className = '') => {
-    const info = getProductDisplayPrice(product);
-    if (!info.hasPromo) {
-      return (
-        <span className={className}>
-          {formatPrice(info.regularPrice, store.currency)}
-        </span>
-      );
-    }
-    return (
-      <span className={`inline-flex flex-wrap items-baseline gap-1.5 ${className}`}>
-        <span className="font-semibold">
-          {formatPrice(info.effectivePrice, store.currency)}
-        </span>
-        <span style={{ color: mutedText }} className="line-through text-[0.85em] opacity-75">
-          {formatPrice(info.regularPrice, store.currency)}
-        </span>
-      </span>
-    );
-  };
-
   const getProductInquiryHref = (product: Product, variant: string) => {
-    const { effectivePrice } = getProductDisplayPrice(product);
     return formatWhatsAppLink(
       publicWhatsapp,
       `Hello ${store.name}, I would like to inquire about ${product.name} (${variant}) listed at ${formatPrice(
-        effectivePrice,
+        product.price,
         store.currency
       )}. Is it currently available?`
     );
@@ -282,20 +218,6 @@ export function StorefrontExperience({
 
             <div className="md:col-span-5 md:sticky md:top-20 space-y-5 sm:space-y-6">
               <div style={{ borderColor }} className="space-y-2 border-b pb-5 sm:pb-6">
-                <div className="flex flex-wrap items-center gap-2">
-                  <p style={{ color: mutedText }} className="text-xs">
-                    {product.category ? `${product.category} · ` : ''}
-                    {product.stock > 0 ? `${product.stock} in stock` : 'Out of stock'}
-                  </p>
-                  {product.promoBadge && (
-                    <span
-                      style={{ backgroundColor: accentColor, color: accentInk }}
-                      className="px-2 py-0.5 text-[10px] font-medium rounded-md"
-                    >
-                      {product.promoBadge}
-                    </span>
-                  )}
-                </div>
                 <h1
                   className={`text-2xl sm:text-3xl font-semibold tracking-[-0.025em] ${
                     activeTemplate === 'boutique' ? 'font-serif font-medium' : ''
@@ -304,7 +226,7 @@ export function StorefrontExperience({
                   {product.name}
                 </h1>
                 <div className="text-lg font-mono tabular-nums pt-1">
-                  {renderPriceTag(product)}
+                  {formatPrice(product.price, store.currency)}
                 </div>
               </div>
 
@@ -364,9 +286,10 @@ export function StorefrontExperience({
                 className="pt-4 border-t text-xs space-y-1.5"
               >
                 <p className="flex items-center gap-1.5">
-                  <MapPin className="w-3.5 h-3.5" />
-                  <span>{store.location}</span>
+                  <MapPin className="w-3.5 h-3.5 shrink-0" />
+                  <span>{store.address || store.location}</span>
                 </p>
+                {store.operatingHours && <p>{store.operatingHours}</p>}
                 {showWhatsappNumber && <p className="font-mono">{store.whatsapp}</p>}
               </div>
             </div>
@@ -381,7 +304,7 @@ export function StorefrontExperience({
           <div className="min-w-0">
             <p className="text-xs font-medium truncate">{product.name}</p>
             <div className="text-sm font-mono tabular-nums font-semibold">
-              {renderPriceTag(product)}
+              {formatPrice(product.price, store.currency)}
             </div>
           </div>
           <a
@@ -410,6 +333,15 @@ export function StorefrontExperience({
     </div>
   );
 
+  const facebookHref = sanitizeSocialUrl(store.socialFacebook, 'facebook');
+  const instagramHref = sanitizeSocialUrl(store.socialInstagram, 'instagram');
+  const tiktokHref = sanitizeSocialUrl(store.socialTiktok, 'tiktok');
+  const socialLinks = [
+    facebookHref ? { label: 'Facebook', href: facebookHref } : null,
+    instagramHref ? { label: 'Instagram', href: instagramHref } : null,
+    tiktokHref ? { label: 'TikTok', href: tiktokHref } : null,
+  ].filter((item): item is { label: string; href: string } => Boolean(item));
+
   const renderStoreFooter = () => (
     <footer
       style={{ backgroundColor: bgColor, borderColor }}
@@ -429,9 +361,26 @@ export function StorefrontExperience({
             </span>
           </div>
           <p style={{ color: mutedText }} className="text-xs">
-            {store.location}
+            {store.address || store.location}
+            {store.operatingHours ? ` · ${store.operatingHours}` : ''}
             {showWhatsappNumber && store.whatsapp ? ` · ${store.whatsapp}` : ''}
           </p>
+          {socialLinks.length > 0 && (
+            <div className="flex flex-wrap items-center gap-3 pt-1">
+              {socialLinks.map((social) => (
+                <a
+                  key={social.label}
+                  href={social.href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  style={{ color: mutedText }}
+                  className="text-xs underline underline-offset-4 hover:opacity-80 transition-opacity"
+                >
+                  {social.label}
+                </a>
+              ))}
+            </div>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
@@ -543,27 +492,6 @@ export function StorefrontExperience({
                     className="w-full min-h-[44px] pl-10 pr-4 py-2.5 text-base sm:text-sm border rounded-full focus:outline-none transition-colors"
                   />
                 </div>
-                {categories.length > 0 && (
-                  <div className="flex items-center justify-start sm:justify-center gap-5 pt-1 overflow-x-auto no-scrollbar px-1">
-                    {categories.map((cat) => (
-                      <button
-                        key={cat}
-                        type="button"
-                        onClick={() => setSelectedCategory(cat)}
-                        style={{
-                          borderColor:
-                            selectedCategory === cat ? accentColor : 'transparent',
-                          color: selectedCategory === cat ? textColor : mutedText,
-                        }}
-                        className={`min-h-[38px] text-xs pb-1.5 border-b-2 transition-colors whitespace-nowrap shrink-0 ${
-                          selectedCategory === cat ? 'font-medium' : ''
-                        }`}
-                      >
-                        {cat}
-                      </button>
-                    ))}
-                  </div>
-                )}
               </div>
 
               {filteredProducts.length === 0 ? (
@@ -595,13 +523,9 @@ export function StorefrontExperience({
                             style={{ color: mutedText }}
                             className="text-xs font-mono tabular-nums shrink-0"
                           >
-                            {renderPriceTag(product)}
+                            {formatPrice(product.price, store.currency)}
                           </span>
                         </div>
-                        <p style={{ color: mutedText }} className="text-[11px] sm:text-xs mt-0.5 px-0.5 truncate">
-                          {product.category ? `${product.category} · ` : ''}
-                          {product.stock > 0 ? `${product.stock} in stock` : 'Out of stock'}
-                        </p>
                       </button>
                     </article>
                   ))}
@@ -727,31 +651,7 @@ export function StorefrontExperience({
                   />
                 </div>
 
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  {categories.length > 0 ? (
-                    <div
-                      style={{ backgroundColor: cardBg, borderColor }}
-                      className="inline-flex items-center p-1 border rounded-xl overflow-x-auto no-scrollbar max-w-full"
-                    >
-                      {categories.map((cat) => (
-                        <button
-                          key={cat}
-                          type="button"
-                          onClick={() => setSelectedCategory(cat)}
-                          style={
-                            selectedCategory === cat
-                              ? { backgroundColor: accentColor, color: accentInk }
-                              : { color: mutedText }
-                          }
-                          className="min-h-[36px] px-3.5 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0"
-                        >
-                          {cat}
-                        </button>
-                      ))}
-                    </div>
-                  ) : (
-                    <span />
-                  )}
+                <div className="flex items-center justify-end">
                   <span style={{ color: mutedText }} className="text-xs tabular-nums">
                     {filteredProducts.length} items
                   </span>
@@ -784,23 +684,11 @@ export function StorefrontExperience({
                           />
                         </div>
                         <div className="p-3.5 sm:p-5 space-y-1">
-                          <p style={{ color: mutedText }} className="text-[11px] truncate">
-                            {product.category ? `${product.category} · ` : ''}
-                            {product.stock > 0 ? `${product.stock} in stock` : 'Out of stock'}
-                          </p>
                           <h2 className="text-sm sm:text-[15px] font-medium tracking-[-0.015em] truncate">
                             {product.name}
                           </h2>
-                          <div className="text-xs sm:text-sm font-mono tabular-nums pt-0.5 flex flex-wrap items-center gap-1.5">
-                            {renderPriceTag(product)}
-                            {product.promoBadge && (
-                              <span
-                                style={{ backgroundColor: accentColor, color: accentInk }}
-                                className="px-1.5 py-0.5 text-[10px] font-sans rounded"
-                              >
-                                {product.promoBadge}
-                              </span>
-                            )}
+                          <div className="text-xs sm:text-sm font-mono tabular-nums pt-0.5">
+                            {formatPrice(product.price, store.currency)}
                           </div>
                         </div>
                       </button>
@@ -885,29 +773,9 @@ export function StorefrontExperience({
                 style={{ borderColor }}
                 className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b pb-4"
               >
-                {categories.length > 0 ? (
-                  <div className="flex items-center gap-6 overflow-x-auto no-scrollbar">
-                    {categories.map((cat) => (
-                      <button
-                        key={cat}
-                        type="button"
-                        onClick={() => setSelectedCategory(cat)}
-                        style={{
-                          color: selectedCategory === cat ? textColor : mutedText,
-                        }}
-                        className={`min-h-[38px] text-sm transition-colors whitespace-nowrap shrink-0 ${
-                          selectedCategory === cat
-                            ? 'font-medium underline underline-offset-8'
-                            : ''
-                        }`}
-                      >
-                        {cat}
-                      </button>
-                    ))}
-                  </div>
-                ) : (
-                  <span />
-                )}
+                <span style={{ color: mutedText }} className="text-xs tabular-nums">
+                  {filteredProducts.length} items
+                </span>
                 <div className="relative w-full sm:w-56">
                   <Search
                     style={{ color: mutedText }}
@@ -927,65 +795,6 @@ export function StorefrontExperience({
                   />
                 </div>
               </div>
-
-              {featuredProducts[0] && selectedCategory === 'All' && !searchQuery && (
-                <section
-                  style={{ borderColor }}
-                  className="grid grid-cols-1 md:grid-cols-12 gap-6 sm:gap-8 lg:gap-10 items-center pb-8 sm:pb-10 border-b"
-                >
-                  <div className="md:col-span-7">
-                    <button
-                      type="button"
-                      onClick={() => openProductDetail(featuredProducts[0])}
-                      style={{ borderColor }}
-                      className="group block w-full overflow-hidden rounded-2xl border apple-card"
-                    >
-                      <ProductImage
-                        src={featuredProducts[0].image}
-                        alt={featuredProducts[0].name}
-                        className="w-full aspect-[4/3] group-hover:scale-[1.02] transition-transform duration-300 ease-apple"
-                      />
-                    </button>
-                  </div>
-                  <div className="md:col-span-5 space-y-4">
-                    <p style={{ color: mutedText }} className="text-xs">
-                      {featuredProducts[0].category}
-                    </p>
-                    <h2 className="font-serif text-2xl sm:text-3xl font-medium">
-                      {featuredProducts[0].name}
-                    </h2>
-                    <p style={{ color: mutedText }} className="text-sm leading-relaxed">
-                      {featuredProducts[0].description}
-                    </p>
-                    <p className="text-base font-mono tabular-nums">
-                      {formatPrice(featuredProducts[0].price, store.currency)}
-                    </p>
-                    <div className="pt-2 flex flex-wrap gap-3">
-                      <button
-                        type="button"
-                        onClick={() => openProductDetail(featuredProducts[0])}
-                        style={{ backgroundColor: accentColor, color: accentInk }}
-                        className="min-h-[44px] px-5 py-2.5 text-xs font-medium rounded-full hover:opacity-90 transition-opacity"
-                      >
-                        View details
-                      </button>
-                      <a
-                        href={getProductInquiryHref(
-                          featuredProducts[0],
-                          featuredProducts[0].variants[0] ?? 'Standard'
-                        )}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        style={{ borderColor, color: textColor }}
-                        className="min-h-[44px] px-4 py-2.5 text-xs font-medium border rounded-full inline-flex items-center gap-1.5 hover:opacity-80 transition-opacity"
-                      >
-                        <MessageCircle className="w-3.5 h-3.5" />
-                        <span>Inquire on WhatsApp</span>
-                      </a>
-                    </div>
-                  </div>
-                </section>
-              )}
 
               {filteredProducts.length === 0 ? (
                 renderEmptyCatalog()
@@ -1008,13 +817,12 @@ export function StorefrontExperience({
                             className="w-full aspect-[4/3] group-hover:scale-[1.02] transition-transform duration-300 ease-apple"
                           />
                         </div>
-                        <h3 className="font-serif text-sm sm:text-lg font-medium truncate">
-                          {product.name}
-                        </h3>
-                        <div className="mt-1 flex flex-col sm:flex-row sm:items-center justify-between text-xs gap-0.5">
-                          <span style={{ color: mutedText }}>{product.category}</span>
-                          <span className="font-mono tabular-nums">
-                            {renderPriceTag(product)}
+                        <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-1">
+                          <h3 className="font-serif text-sm sm:text-lg font-medium truncate">
+                            {product.name}
+                          </h3>
+                          <span className="text-xs font-mono tabular-nums shrink-0">
+                            {formatPrice(product.price, store.currency)}
                           </span>
                         </div>
                       </button>
@@ -1093,42 +901,22 @@ export function StorefrontExperience({
                 style={{ backgroundColor: cardBg, borderColor }}
                 className="border rounded-2xl apple-card p-3 flex flex-wrap items-center justify-between gap-3"
               >
-                {categories.length > 0 ? (
-                  <div className="flex items-center gap-1 overflow-x-auto no-scrollbar max-w-full">
-                    {categories.map((cat) => (
-                      <button
-                        key={cat}
-                        type="button"
-                        onClick={() => setSelectedCategory(cat)}
-                        style={
-                          selectedCategory === cat
-                            ? { backgroundColor: accentColor, color: accentInk }
-                            : { color: mutedText }
-                        }
-                        className="min-h-[36px] px-3.5 py-1.5 text-xs font-medium rounded-xl transition-colors whitespace-nowrap shrink-0"
-                      >
-                        {cat}
-                      </button>
-                    ))}
-                  </div>
-                ) : (
-                  <span style={{ color: mutedText }} className="text-xs px-1">
-                    All inventory ({filteredProducts.length})
-                  </span>
-                )}
+                <span style={{ color: mutedText }} className="text-xs px-1 tabular-nums">
+                  All inventory ({filteredProducts.length})
+                </span>
 
                 <select
                   aria-label="Sort products"
                   value={sortBy}
                   onChange={(e) =>
                     setSortBy(
-                      e.target.value as 'featured' | 'price-asc' | 'price-desc'
+                      e.target.value as 'default' | 'price-asc' | 'price-desc'
                     )
                   }
                   style={{ backgroundColor: surfaceBg, color: textColor }}
                   className="min-h-[38px] px-3 py-1.5 text-sm sm:text-xs border border-transparent rounded-xl focus:outline-none"
                 >
-                  <option value="featured">Featured</option>
+                  <option value="default">Default</option>
                   <option value="price-asc">Price: Low to High</option>
                   <option value="price-desc">Price: High to Low</option>
                 </select>
@@ -1164,11 +952,8 @@ export function StorefrontExperience({
                             {product.name}
                           </h2>
                           <div className="text-xs sm:text-sm font-mono tabular-nums font-medium">
-                            {renderPriceTag(product)}
+                            {formatPrice(product.price, store.currency)}
                           </div>
-                          <p style={{ color: mutedText }} className="text-[11px]">
-                            {product.stock} in stock
-                          </p>
                         </div>
                       </button>
                       <div className="px-3 pb-3 sm:px-3.5 sm:pb-3.5 grid grid-cols-2 gap-1.5">

@@ -17,6 +17,10 @@ service cloud.firestore {
       return handle is string && handle.size() >= 3 && handle.size() <= 48 && handle.matches('^[a-z0-9-]+$');
     }
 
+    function isValidDomainHost(domain) {
+      return domain is string && domain.size() >= 4 && domain.size() <= 120 && domain.matches('^[a-z0-9][a-z0-9.-]*\\.[a-z]{2,}$');
+    }
+
     function isValidDateId(dateId) {
       return dateId is string && dateId.size() == 10 && dateId.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
     }
@@ -73,30 +77,28 @@ service cloud.firestore {
         (!('status' in storeData) || storeData.status != 'Suspended');
     }
 
-    function extractSubMaxProducts(subData) {
-      return 'maxProductsLimit' in subData && subData.maxProductsLimit is int
-        ? subData.maxProductsLimit
-        : 10;
-    }
-
-    function storeMaxProducts(storeId) {
-      return exists(/databases/$(database)/documents/subscriptions/$(storeId))
-        ? extractSubMaxProducts(get(/databases/$(database)/documents/subscriptions/$(storeId)).data)
-        : 10;
+    function isAllowedStoreBrandingAndDomain(nextData, prevData) {
+      return (
+        !('customDomainStatus' in nextData) ||
+        nextData.customDomainStatus in ['none', 'pending_verification'] ||
+        (nextData.customDomainStatus == 'verified' &&
+          'customDomainStatus' in prevData &&
+          prevData.customDomainStatus == 'verified' &&
+          'customDomain' in prevData &&
+          'customDomain' in nextData &&
+          nextData.customDomain != '' &&
+          nextData.customDomain == prevData.customDomain)
+      );
     }
 
     function canCreateProductInStore(storeId, incomingOwnerUid) {
       let storeData = get(/databases/$(database)/documents/stores/$(storeId)).data;
       let isActive = !('status' in storeData) || storeData.status != 'Suspended';
-      let currentCount = ('productsCount' in storeData && storeData.productsCount is int)
-        ? storeData.productsCount
-        : 0;
       return isActive &&
         (
           (incomingOwnerUid == request.auth.uid && storeData.ownerUid == request.auth.uid) ||
           (incomingOwnerUid == storeData.ownerUid && isMemberDocActive(storeId))
-        ) &&
-        currentCount < storeMaxProducts(storeId);
+        );
     }
 
     function isValidHexColor(val) {
@@ -156,10 +158,13 @@ service cloud.firestore {
         data.keys().hasOnly([
           'id', 'ownerUid', 'ownerName', 'name', 'handle', 'logoText',
           'logoUrl', 'businessCategory', 'description', 'whatsapp', 'phone',
-          'email', 'country', 'location', 'currency', 'published', 'status',
+          'email', 'country', 'city', 'address', 'location', 'currency',
+          'operatingHours', 'socialFacebook', 'socialInstagram', 'socialTiktok',
+          'published', 'status',
           'suspendedUntilMs', 'suspensionDurationLabel', 'suspendedReason', 'suspendedAt',
           'template', 'seoTitle', 'seoDescription', 'showWhatsappPublicly',
           'allowCustomerReports', 'customCategories', 'customDomain', 'customDomainStatus',
+          'customDomainVerificationToken', 'customDomainLastCheckedAtMs', 'customDomainVerificationError',
           'accentColor', 'backgroundColor', 'textColor', 'fontFamily', 'visitorsCount',
           'productsCount', 'createdDate', 'createdAt', 'updatedAt'
         ]) &&
@@ -176,8 +181,14 @@ service cloud.firestore {
         (!('phone' in data) || (data.phone is string && data.phone.size() <= 32)) &&
         (!('email' in data) || (data.email is string && data.email.size() <= 160)) &&
         (!('country' in data) || (data.country is string && data.country.size() <= 80)) &&
+        (!('city' in data) || (data.city is string && data.city.size() <= 80)) &&
+        (!('address' in data) || (data.address is string && data.address.size() <= 200)) &&
         data.location is string && data.location.size() >= 1 && data.location.size() <= 160 &&
         data.currency in ['UGX', 'KES', 'TZS', 'RWF', 'SSP', 'USD'] &&
+        (!('operatingHours' in data) || (data.operatingHours is string && data.operatingHours.size() <= 120)) &&
+        (!('socialFacebook' in data) || (data.socialFacebook is string && data.socialFacebook.size() <= 200)) &&
+        (!('socialInstagram' in data) || (data.socialInstagram is string && data.socialInstagram.size() <= 200)) &&
+        (!('socialTiktok' in data) || (data.socialTiktok is string && data.socialTiktok.size() <= 200)) &&
         data.published is bool &&
         data.status in ['Active', 'Pending', 'Suspended'] &&
         (!('suspendedUntilMs' in data) || (data.suspendedUntilMs is int && data.suspendedUntilMs >= 0)) &&
@@ -196,6 +207,9 @@ service cloud.firestore {
         )) &&
         (!('customDomain' in data) || (data.customDomain is string && data.customDomain.size() <= 120)) &&
         (!('customDomainStatus' in data) || data.customDomainStatus in ['none', 'pending_verification', 'verified']) &&
+        (!('customDomainVerificationToken' in data) || (data.customDomainVerificationToken is string && data.customDomainVerificationToken.size() <= 64)) &&
+        (!('customDomainLastCheckedAtMs' in data) || (data.customDomainLastCheckedAtMs is int && data.customDomainLastCheckedAtMs >= 0)) &&
+        (!('customDomainVerificationError' in data) || (data.customDomainVerificationError is string && data.customDomainVerificationError.size() <= 240)) &&
         (!('accentColor' in data) || isValidHexColor(data.accentColor)) &&
         (!('backgroundColor' in data) || isValidHexColor(data.backgroundColor)) &&
         (!('textColor' in data) || isValidHexColor(data.textColor)) &&
@@ -204,6 +218,47 @@ service cloud.firestore {
         data.productsCount is int && data.productsCount >= 0 &&
         (!('createdDate' in data) || (data.createdDate is string && data.createdDate.size() <= 20)) &&
         data.createdAt is timestamp &&
+        data.updatedAt is timestamp &&
+        data.updatedAt == request.time;
+    }
+
+    function isValidStoreEditableFields(data) {
+      return data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        isValidHandle(data.handle) &&
+        data.logoText is string && data.logoText.size() >= 1 && data.logoText.size() <= 4 &&
+        (!('logoUrl' in data) || (data.logoUrl is string && data.logoUrl.size() <= 400000)) &&
+        (!('businessCategory' in data) || (data.businessCategory is string && data.businessCategory.size() <= 80)) &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 600)) &&
+        data.whatsapp is string && data.whatsapp.size() <= 32 &&
+        (!('country' in data) || (data.country is string && data.country.size() <= 80)) &&
+        (!('city' in data) || (data.city is string && data.city.size() <= 80)) &&
+        (!('address' in data) || (data.address is string && data.address.size() <= 200)) &&
+        data.location is string && data.location.size() >= 1 && data.location.size() <= 160 &&
+        data.currency in ['UGX', 'KES', 'TZS', 'RWF', 'SSP', 'USD'] &&
+        (!('operatingHours' in data) || (data.operatingHours is string && data.operatingHours.size() <= 120)) &&
+        (!('socialFacebook' in data) || (data.socialFacebook is string && data.socialFacebook.size() <= 200)) &&
+        (!('socialInstagram' in data) || (data.socialInstagram is string && data.socialInstagram.size() <= 200)) &&
+        (!('socialTiktok' in data) || (data.socialTiktok is string && data.socialTiktok.size() <= 200)) &&
+        data.published is bool &&
+        data.template in ['minimal', 'modern', 'boutique', 'market'] &&
+        (!('seoTitle' in data) || (data.seoTitle is string && data.seoTitle.size() <= 160)) &&
+        (!('seoDescription' in data) || (data.seoDescription is string && data.seoDescription.size() <= 320)) &&
+        (!('showWhatsappPublicly' in data) || data.showWhatsappPublicly is bool) &&
+        (!('allowCustomerReports' in data) || data.allowCustomerReports is bool) &&
+        (!('customCategories' in data) || (
+          data.customCategories is list &&
+          data.customCategories.size() <= 30 &&
+          (data.customCategories.size() == 0 || (data.customCategories[0] is string && data.customCategories[0].size() <= 40))
+        )) &&
+        (!('customDomain' in data) || (data.customDomain is string && data.customDomain.size() <= 120)) &&
+        (!('customDomainStatus' in data) || data.customDomainStatus in ['none', 'pending_verification', 'verified']) &&
+        (!('customDomainVerificationToken' in data) || (data.customDomainVerificationToken is string && data.customDomainVerificationToken.size() <= 64)) &&
+        (!('customDomainLastCheckedAtMs' in data) || (data.customDomainLastCheckedAtMs is int && data.customDomainLastCheckedAtMs >= 0)) &&
+        (!('customDomainVerificationError' in data) || (data.customDomainVerificationError is string && data.customDomainVerificationError.size() <= 240)) &&
+        (!('accentColor' in data) || isValidHexColor(data.accentColor)) &&
+        (!('backgroundColor' in data) || isValidHexColor(data.backgroundColor)) &&
+        (!('textColor' in data) || isValidHexColor(data.textColor)) &&
+        (!('fontFamily' in data) || data.fontFamily in ['sans', 'serif', 'mono']) &&
         data.updatedAt is timestamp &&
         data.updatedAt == request.time;
     }
@@ -238,6 +293,32 @@ service cloud.firestore {
         data.updatedAt == request.time;
     }
 
+    function isValidStoreModerationUpdate(data) {
+      return data.status in ['Active', 'Pending', 'Suspended'] &&
+        (!('suspendedUntilMs' in data) || (data.suspendedUntilMs is int && data.suspendedUntilMs >= 0)) &&
+        (!('suspensionDurationLabel' in data) || (data.suspensionDurationLabel is string && data.suspensionDurationLabel.size() <= 60)) &&
+        !('suspendedReason' in data) &&
+        !('suspendedAt' in data) &&
+        data.updatedAt is timestamp &&
+        data.updatedAt == request.time;
+    }
+
+    function isValidStorePrivateInfoUpdate(data) {
+      return (!('ownerName' in data) || (data.ownerName is string && data.ownerName.size() <= 100)) &&
+        (!('whatsapp' in data) || (data.whatsapp is string && data.whatsapp.size() <= 32)) &&
+        (!('phone' in data) || (data.phone is string && data.phone.size() <= 32)) &&
+        (!('email' in data) || (data.email is string && data.email.size() <= 160)) &&
+        data.updatedAt is timestamp &&
+        data.updatedAt == request.time;
+    }
+
+    function isValidStorePrivateInfoStatusUpdate(data) {
+      return (!('suspendedReason' in data) || (data.suspendedReason is string && data.suspendedReason.size() <= 300)) &&
+        (!('suspendedAt' in data) || (data.suspendedAt is string && data.suspendedAt.size() <= 40)) &&
+        data.updatedAt is timestamp &&
+        data.updatedAt == request.time;
+    }
+
     function isValidProduct(data, storeId, productId) {
       return data.keys().hasAll([
           'id', 'storeId', 'ownerUid', 'storePublished', 'name', 'category',
@@ -267,6 +348,23 @@ service cloud.firestore {
         data.variants[0] is string && data.variants[0].size() <= 60 &&
         data.createdDate is string && data.createdDate.size() <= 20 &&
         data.createdAt is timestamp &&
+        data.updatedAt is timestamp &&
+        data.updatedAt == request.time;
+    }
+
+    function isValidProductEditableFields(data) {
+      return data.storePublished is bool &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 140 &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 60 &&
+        data.price is number && data.price > 0 && data.price <= 1000000000 &&
+        (!('promoPrice' in data) || (data.promoPrice is number && data.promoPrice >= 0 && data.promoPrice <= 1000000000)) &&
+        (!('promoBadge' in data) || (data.promoBadge is string && data.promoBadge.size() <= 32)) &&
+        data.stock is int && data.stock >= 0 && data.stock <= 1000000 &&
+        data.featured is bool &&
+        (!('image' in data) || (data.image is string && data.image.size() <= 500000)) &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 1200)) &&
+        data.variants is list && data.variants.size() >= 1 && data.variants.size() <= 20 &&
+        data.variants[0] is string && data.variants[0].size() <= 60 &&
         data.updatedAt is timestamp &&
         data.updatedAt == request.time;
     }
@@ -387,14 +485,38 @@ service cloud.firestore {
         getAfter(/databases/$(database)/documents/stores/$(incoming().storeId)).data.ownerUid == request.auth.uid &&
         getAfter(/databases/$(database)/documents/stores/$(incoming().storeId)).data.handle == handle;
 
-      allow update: if false;
+      allow update: if isValidHandle(handle) &&
+        isSignedIn() &&
+        isValidHandleDoc(incoming(), handle) &&
+        'storeId' in existing() &&
+        isValidId(existing().storeId) &&
+        incoming().storeId == existing().storeId &&
+        get(/databases/$(database)/documents/stores/$(existing().storeId)).data.ownerUid == request.auth.uid &&
+        getAfter(/databases/$(database)/documents/stores/$(incoming().storeId)).data.ownerUid == request.auth.uid &&
+        getAfter(/databases/$(database)/documents/stores/$(incoming().storeId)).data.handle == handle;
 
       allow delete: if isValidHandle(handle) &&
-        isSignedIn() &&
-        existing().ownerUid == request.auth.uid && (
+        isSignedIn() && (
+          ('ownerUid' in existing() && existing().ownerUid == request.auth.uid) ||
+          ('storeId' in existing() &&
+            isValidId(existing().storeId) &&
+            get(/databases/$(database)/documents/stores/$(existing().storeId)).data.ownerUid == request.auth.uid)
+        ) && (
+          !('storeId' in existing()) ||
+          !isValidId(existing().storeId) ||
           !exists(/databases/$(database)/documents/stores/$(existing().storeId)) ||
           getAfter(/databases/$(database)/documents/stores/$(existing().storeId)).data.handle != handle
         );
+    }
+
+    // Verified Custom Domains (O(1) public get only; written server-side after DNS verification)
+    match /customDomains/{domain} {
+      allow get: if isValidDomainHost(domain);
+      allow list: if false;
+      allow create, update: if false;
+      allow delete: if isValidDomainHost(domain) &&
+        isSignedIn() &&
+        existing().ownerUid == request.auth.uid;
     }
 
     // Stores (Public storefront metadata; PII stored in /stores/{storeId}/private/info)
@@ -425,11 +547,9 @@ service cloud.firestore {
       allow update: if isValidId(storeId) && (
         // Action 1: Admin moderation toggle (with optional timed suspension metadata; can scrub legacy public PII)
         (isAdmin() &&
-          isValidStore(incoming(), storeId) &&
-          incoming().ownerUid == existing().ownerUid &&
-          incoming().createdAt == existing().createdAt &&
-          !('suspendedReason' in incoming()) &&
-          !('suspendedAt' in incoming()) &&
+          isValidStoreModerationUpdate(incoming()) &&
+          (!('ownerUid' in existing()) || incoming().ownerUid == existing().ownerUid) &&
+          (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt) &&
           incoming().diff(existing()).affectedKeys().hasOnly([
             'status', 'suspendedUntilMs', 'suspensionDurationLabel', 'suspendedReason', 'suspendedAt', 'updatedAt'
           ])
@@ -437,11 +557,9 @@ service cloud.firestore {
         // Action 1b: Owner auto-restores store once a timed suspension has expired
         (isSignedIn() &&
           existing().ownerUid == request.auth.uid &&
-          isValidStore(incoming(), storeId) &&
+          isValidStoreModerationUpdate(incoming()) &&
           incoming().ownerUid == existing().ownerUid &&
-          incoming().createdAt == existing().createdAt &&
-          !('suspendedReason' in incoming()) &&
-          !('suspendedAt' in incoming()) &&
+          (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt) &&
           existing().status == 'Suspended' &&
           'suspendedUntilMs' in existing() &&
           existing().suspendedUntilMs is int &&
@@ -457,31 +575,56 @@ service cloud.firestore {
         (isSignedIn() &&
           existing().ownerUid == request.auth.uid &&
           (!('status' in existing()) || existing().status != 'Suspended') &&
-          isValidStore(incoming(), storeId) &&
+          isValidStoreEditableFields(incoming()) &&
+          isCleanPublicStore(incoming()) &&
+          incoming().ownerUid == existing().ownerUid &&
+          (!('id' in existing()) || incoming().id == existing().id) &&
+          (!('status' in existing()) || incoming().status == existing().status) &&
+          (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt) &&
+          (!('visitorsCount' in existing()) || incoming().visitorsCount == existing().visitorsCount) &&
+          isAllowedStoreBrandingAndDomain(incoming(), existing()) &&
+          (('handle' in existing() && incoming().handle == existing().handle) || (
+            getAfter(/databases/$(database)/documents/handles/$(incoming().handle)).data.handle == incoming().handle &&
+            getAfter(/databases/$(database)/documents/handles/$(incoming().handle)).data.storeId == storeId &&
+            getAfter(/databases/$(database)/documents/handles/$(incoming().handle)).data.ownerUid == request.auth.uid &&
+            (!('handle' in existing()) ||
+              !isValidHandle(existing().handle) ||
+              !exists(/databases/$(database)/documents/handles/$(existing().handle)) ||
+              get(/databases/$(database)/documents/handles/$(existing().handle)).data.storeId != storeId ||
+              !existsAfter(/databases/$(database)/documents/handles/$(existing().handle)))
+          )) &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'handle', 'logoText', 'logoUrl', 'businessCategory',
+            'description', 'whatsapp', 'country', 'city', 'address', 'location',
+            'currency', 'operatingHours', 'socialFacebook', 'socialInstagram', 'socialTiktok',
+            'published', 'template', 'seoTitle', 'seoDescription',
+            'showWhatsappPublicly', 'allowCustomerReports', 'customCategories',
+            'customDomain', 'customDomainStatus',
+            'customDomainVerificationToken', 'customDomainLastCheckedAtMs', 'customDomainVerificationError',
+            'accentColor', 'backgroundColor', 'textColor', 'fontFamily',
+            'productsCount', 'updatedAt',
+            'ownerName', 'phone', 'email', 'suspendedReason', 'suspendedAt'
+          ]) &&
+          (!('productsCount' in incoming().diff(existing()).affectedKeys()) || (
+            incoming().productsCount is int &&
+            incoming().productsCount >= 0
+          ))
+        ) ||
+        // Action 2c: Active owner scrubs legacy public PII fields after migrating to /private/info
+        (isSignedIn() &&
+          existing().ownerUid == request.auth.uid &&
+          (!('status' in existing()) || existing().status != 'Suspended') &&
           isCleanPublicStore(incoming()) &&
           incoming().ownerUid == existing().ownerUid &&
           (!('status' in existing()) || incoming().status == existing().status) &&
           (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt) &&
-          (('productsCount' in existing() && existing().productsCount is int && incoming().productsCount <= existing().productsCount) ||
-            incoming().productsCount <= storeMaxProducts(storeId)) &&
-          (incoming().handle == existing().handle || (
-            getAfter(/databases/$(database)/documents/handles/$(incoming().handle)).data.handle == incoming().handle &&
-            getAfter(/databases/$(database)/documents/handles/$(incoming().handle)).data.storeId == storeId &&
-            getAfter(/databases/$(database)/documents/handles/$(incoming().handle)).data.ownerUid == request.auth.uid &&
-            !existsAfter(/databases/$(database)/documents/handles/$(existing().handle))
-          )) &&
+          incoming().updatedAt is timestamp &&
+          incoming().updatedAt == request.time &&
           incoming().diff(existing()).affectedKeys().hasOnly([
-            'name', 'handle', 'logoText', 'logoUrl', 'businessCategory',
-            'description', 'whatsapp', 'country', 'location',
-            'currency', 'published', 'template', 'seoTitle', 'seoDescription',
-            'showWhatsappPublicly', 'allowCustomerReports', 'customCategories',
-            'customDomain', 'customDomainStatus',
-            'accentColor', 'backgroundColor', 'textColor', 'fontFamily',
-            'productsCount', 'updatedAt',
-            'ownerName', 'phone', 'email', 'suspendedReason', 'suspendedAt'
+            'whatsapp', 'ownerName', 'phone', 'email', 'suspendedReason', 'suspendedAt', 'updatedAt'
           ])
         ) ||
-        // Action 2b: Active owner updates product counters/categories during product writes (enforces plan maxProductsLimit)
+        // Action 2b: Active owner updates product counters/categories during product writes
         (isSignedIn() &&
           (existing().ownerUid == request.auth.uid || isMemberDocActive(storeId)) &&
           (!('status' in existing()) || existing().status != 'Suspended') &&
@@ -500,9 +643,7 @@ service cloud.firestore {
           )) &&
           (!('productsCount' in incoming().diff(existing()).affectedKeys()) || (
             incoming().productsCount is int &&
-            incoming().productsCount >= 0 &&
-            (('productsCount' in existing() && existing().productsCount is int && incoming().productsCount <= existing().productsCount) ||
-              incoming().productsCount <= storeMaxProducts(storeId))
+            incoming().productsCount >= 0
           ))
         )
       );
@@ -532,18 +673,18 @@ service cloud.firestore {
         allow update: if isValidId(storeId) && docId == 'info' && (
           (isSignedIn() &&
             isActiveStoreOwner(storeId) &&
-            isValidStorePrivateInfo(incoming(), storeId) &&
-            incoming().ownerUid == existing().ownerUid &&
-            incoming().storeId == existing().storeId &&
+            isValidStorePrivateInfoUpdate(incoming()) &&
+            (!('ownerUid' in existing()) || incoming().ownerUid == existing().ownerUid) &&
+            (!('storeId' in existing()) || incoming().storeId == existing().storeId) &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'ownerName', 'whatsapp', 'phone', 'email', 'updatedAt'
             ])
           ) ||
           (isSignedIn() &&
             isStoreOwner(storeId) &&
-            isValidStorePrivateInfo(incoming(), storeId) &&
-            incoming().ownerUid == existing().ownerUid &&
-            incoming().storeId == existing().storeId &&
+            isValidStorePrivateInfoStatusUpdate(incoming()) &&
+            (!('ownerUid' in existing()) || incoming().ownerUid == existing().ownerUid) &&
+            (!('storeId' in existing()) || incoming().storeId == existing().storeId) &&
             getAfter(/databases/$(database)/documents/stores/$(storeId)).data.status == 'Active' &&
             incoming().suspendedReason == '' &&
             incoming().suspendedAt == '' &&
@@ -552,9 +693,9 @@ service cloud.firestore {
             ])
           ) ||
           (isAdmin() &&
-            isValidStorePrivateInfo(incoming(), storeId) &&
-            incoming().ownerUid == existing().ownerUid &&
-            incoming().storeId == existing().storeId &&
+            isValidStorePrivateInfoStatusUpdate(incoming()) &&
+            (!('ownerUid' in existing()) || incoming().ownerUid == existing().ownerUid) &&
+            (!('storeId' in existing()) || incoming().storeId == existing().storeId) &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'suspendedReason', 'suspendedAt', 'updatedAt'
             ])
@@ -582,7 +723,7 @@ service cloud.firestore {
         allow create, update, delete: if false;
       }
 
-      // Products Subcollection (Master Gate + Server Subscription Product Quota Enforcement)
+      // Products Subcollection (Master Gate + Ownership & Active Store Enforcement)
       match /products/{productId} {
         allow get: if isValidId(storeId) && isValidId(productId) && (
           (existing().storePublished == true &&
@@ -606,10 +747,10 @@ service cloud.firestore {
 
         allow update: if isValidId(storeId) && isValidId(productId) &&
           isSignedIn() &&
-          isValidProduct(incoming(), storeId, productId) &&
-          incoming().ownerUid == existing().ownerUid &&
-          incoming().storeId == existing().storeId &&
-          incoming().createdAt == existing().createdAt &&
+          isValidProductEditableFields(incoming()) &&
+          (!('ownerUid' in existing()) || incoming().ownerUid == existing().ownerUid) &&
+          (!('storeId' in existing()) || incoming().storeId == existing().storeId) &&
+          (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt) &&
           (isActiveStoreOwner(storeId) || isActiveStoreMember(storeId)) &&
           incoming().diff(existing()).affectedKeys().hasOnly([
             'name', 'category', 'price', 'promoPrice', 'promoBadge',
