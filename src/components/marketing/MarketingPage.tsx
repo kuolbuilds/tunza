@@ -24,55 +24,55 @@ const HOW_IT_WORKS_STEPS = [
   {
     index: '01',
     icon: Globe,
-    title: 'Create your store',
+    title: 'Choose your path',
     description:
-      'Claim your .tunza.shop link with your shop name and WhatsApp number.',
+      'Pick Creator, Freelancer, Digital Products, or Business and claim your .tunza.store link.',
   },
   {
     index: '02',
     icon: Package,
-    title: 'Add your products',
+    title: 'Showcase what you offer',
     description:
-      'Upload photos, set prices, and add options right from your phone.',
+      'Add products, digital downloads, or services with photos, pricing, and details.',
   },
   {
     index: '03',
     icon: QrCode,
-    title: 'Share your link',
+    title: 'Share one clean link',
     description:
-      'Send your store link across WhatsApp, social bios, and regular buyers.',
+      'Put your storefront in your social bio, WhatsApp status, or portfolio.',
   },
   {
     index: '04',
     icon: MessageCircle,
-    title: 'Take WhatsApp orders',
+    title: 'Get direct inquiries',
     description:
-      'Customers browse your catalog and message you directly with 0% fees.',
+      'Clients and buyers reach you directly on WhatsApp with 0% platform fees.',
   },
 ];
 
 const METRICS = [
-  { value: '< 2 min', label: 'Guided store launch' },
-  { value: '0%', label: 'Platform order fees' },
-  { value: 'Real-time', label: 'Cloud catalog sync' },
+  { value: '< 2 min', label: 'Guided storefront launch' },
+  { value: '0%', label: 'Platform fees' },
+  { value: 'All-in-one', label: 'Products, services & digital' },
 ];
 
 const FAQS = [
   {
-    q: 'Does Tunza.shop charge sales fees?',
-    a: 'No. Customers order directly with you on WhatsApp or in person with 0% platform fees.',
+    q: 'Who is Tunza.store built for?',
+    a: 'Creators, freelancers, service providers, digital product sellers, and independent businesses who want a clean link showing what they do or sell.',
   },
   {
-    q: 'Can I manage my store from my phone?',
-    a: 'Yes. Add product photos, update prices, and manage your catalog straight from mobile.',
+    q: 'Does Tunza.store charge sales fees?',
+    a: 'No. Buyers and clients message you directly on WhatsApp or in person with 0% platform fees.',
   },
   {
-    q: 'What does my storefront include?',
-    a: 'Fast search, product options, and direct WhatsApp order buttons for every item.',
+    q: 'Can I manage my storefront from my phone?',
+    a: 'Yes. Add listings, update pricing, and edit your details straight from mobile or desktop.',
   },
   {
-    q: 'Can I pause my store anytime?',
-    a: 'Yes. Switch between Live and Draft mode in one tap without losing your products.',
+    q: 'Can I pause my storefront anytime?',
+    a: 'Yes. Switch between Active and Inactive in one tap without losing your listings.',
   },
 ];
 
@@ -221,14 +221,14 @@ export function MarketingPage({
                 className="lg:col-span-5 space-y-6 pb-4 lg:pb-20"
               >
                 <h1 className="text-[clamp(2.45rem,4.4vw,3.85rem)] leading-[1.06] font-semibold tracking-[-0.035em] [text-wrap:balance]">
-                  Your business deserves its own{' '}
+                  One clean place for what you{' '}
                   <span className="font-serif italic font-normal text-[#3F3F46] dark:text-[#D4D4D8]">
-                    online store.
+                    do or sell.
                   </span>
                 </h1>
 
                 <p className="text-base sm:text-[18px] leading-[1.6] text-[#52525B] dark:text-[#A1A1AA] max-w-[440px]">
-                  <BrandWordmark className="font-semibold" /> gives your shop a live catalog and direct WhatsApp orders in minutes.
+                  <BrandWordmark className="font-semibold" /> helps creators, freelancers, digital sellers, and businesses launch a storefront in minutes.
                 </p>
 
                 <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 pt-1">
@@ -263,7 +263,7 @@ export function MarketingPage({
                 {!heroPhoneFailed ? (
                   <img
                     src="/assets/aistudio/b8c75e2c-4ae3-48a7-be36-a97819c07864_removalai_preview_13e99679.png"
-                    alt="Hand holding a smartphone displaying a mobile Tunza.shop storefront"
+                    alt="Hand holding a smartphone displaying a mobile Tunza.store storefront"
                     referrerPolicy="no-referrer"
                     onError={() => setHeroPhoneFailed(true)}
                     className="relative z-10 block w-full max-w-[490px] sm:max-w-[580px] lg:max-w-[680px] h-auto object-contain object-bottom select-none drop-shadow-[0_20px_38px_rgba(0,0,0,0.14)] dark:drop-shadow-[0_24px_42px_rgba(0,0,0,0.5)]"
@@ -271,7 +271,7 @@ export function MarketingPage({
                 ) : (
                   <div className="relative z-10 w-full max-w-[340px] h-[400px] rounded-t-3xl border border-b-0 border-[#E4E4E7] dark:border-[#27272A] bg-white/70 dark:bg-[#131316]/70 flex flex-col items-center justify-center gap-3 text-[#71717A] dark:text-[#A1A1AA]">
                     <Store className="w-8 h-8" />
-                    <span className="text-sm font-medium">Tunza.shop Mobile Storefront</span>
+                    <span className="text-sm font-medium">Tunza.store Mobile Storefront</span>
                   </div>
                 )}
               </motion.div>
@@ -449,7 +449,7 @@ export function MarketingPage({
                   today.
                 </h2>
                 <p className="text-[15px] sm:text-base leading-relaxed text-[#A1A1AA]">
-                  Claim your .tunza.shop link in minutes.
+                  Claim your .tunza.store link in minutes.
                 </p>
               </div>
               <div className="relative flex flex-col sm:flex-row items-stretch sm:items-center gap-3.5 shrink-0">
@@ -476,7 +476,7 @@ export function MarketingPage({
                 <BrandWordmark />
               </a>
               <p className="text-[13px] sm:text-[14px] leading-relaxed text-[#71717A] dark:text-[#A1A1AA] max-w-xs">
-                Simple online storefronts and WhatsApp orders for independent shops.
+                Minimalist storefronts for creators, freelancers, digital products, and independent businesses.
               </p>
             </div>
 
@@ -562,7 +562,7 @@ export function MarketingPage({
             <p>
               © 2026 <BrandWordmark className="font-medium" />. All rights reserved.
             </p>
-            <p className="font-serif italic">Independent commerce, simplified.</p>
+            <p className="font-serif italic">Built for creators and businesses.</p>
           </div>
         </div>
       </footer>

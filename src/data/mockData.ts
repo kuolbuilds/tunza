@@ -1,12 +1,16 @@
+import heroUrbanImg from '../assets/images/storefront_hero_urban_1795957260753.jpg';
+import classicTshirtImg from '../assets/images/product_classic_tshirt_1795957259163.jpg';
+import oversizedHoodieImg from '../assets/images/product_oversized_hoodie_1795957259232.jpg';
+import everydaySneakersImg from '../assets/images/product_everyday_sneakers_1795957259533.jpg';
+import canvasBagImg from '../assets/images/product_canvas_bag_1795957261396.jpg';
 import {
   OwnerAccount,
   Product,
   StoreProfile,
   TemplateMeta,
-  VisitorSeries,
 } from '../types/tunza';
 
-export const HERO_IMAGE = '/src/assets/images/storefront_hero_urban_1795957260753.jpg';
+export const HERO_IMAGE = heroUrbanImg;
 
 export const BOOTSTRAPPED_ADMIN_EMAIL = 'kbd.btw1@gmail.com';
 
@@ -19,6 +23,18 @@ export const BUSINESS_CATEGORIES = [
   'Beauty & Personal Care',
   'Food & Beverage',
   'General Retail',
+  'Content Creation',
+  'Photography & Video',
+  'Music & Audio',
+  'Art & Illustration',
+  'Design & Creative',
+  'Web & Tech Services',
+  'Marketing & Writing',
+  'Coaching & Consulting',
+  'E-books & Guides',
+  'Templates & Tools',
+  'Courses & Workshops',
+  'Digital Downloads',
 ] as const;
 
 export function getStoreCategories(
@@ -72,23 +88,6 @@ export const STORE_TEMPLATES: TemplateMeta[] = [
   { id: 'market', name: 'Market', tagline: 'Search-first & high density' },
 ];
 
-export const EMPTY_VISITOR_SERIES: VisitorSeries = {
-  series7d: [
-    { label: 'Mon', visitors: 0, views: 0 },
-    { label: 'Tue', visitors: 0, views: 0 },
-    { label: 'Wed', visitors: 0, views: 0 },
-    { label: 'Thu', visitors: 0, views: 0 },
-    { label: 'Fri', visitors: 0, views: 0 },
-    { label: 'Sat', visitors: 0, views: 0 },
-    { label: 'Today', visitors: 0, views: 0 },
-  ],
-  series30d: [
-    { label: 'Wk 1', visitors: 0, views: 0 },
-    { label: 'Wk 2', visitors: 0, views: 0 },
-    { label: 'Wk 3', visitors: 0, views: 0 },
-    { label: 'Wk 4', visitors: 0, views: 0 },
-  ],
-};
 
 export const EMPTY_STORE_PROFILE: StoreProfile = {
   name: '',
@@ -116,7 +115,6 @@ export const EMPTY_STORE_PROFILE: StoreProfile = {
   fontFamily: 'sans',
   visitorsCount: 0,
   productsCount: 0,
-  visitorSeries: EMPTY_VISITOR_SERIES,
 };
 
 export const EMPTY_ACCOUNT: OwnerAccount = {
@@ -165,7 +163,7 @@ export const EXAMPLE_SHOWCASE_PRODUCTS: Product[] = [
     stock: 24,
     views: 0,
     featured: true,
-    image: '/src/assets/images/product_classic_tshirt_1795957259163.jpg',
+    image: classicTshirtImg,
     description:
       'Heavyweight 240gsm combed organic cotton crew-neck with a structured collar.',
     variants: ['S', 'M', 'L', 'XL'],
@@ -179,7 +177,7 @@ export const EXAMPLE_SHOWCASE_PRODUCTS: Product[] = [
     stock: 4,
     views: 0,
     featured: true,
-    image: '/src/assets/images/product_oversized_hoodie_1795957259232.jpg',
+    image: oversizedHoodieImg,
     description:
       'Brushed heavyweight cotton fleece with dropped shoulders and double-lined hood.',
     variants: ['M', 'L', 'XL'],
@@ -193,7 +191,7 @@ export const EXAMPLE_SHOWCASE_PRODUCTS: Product[] = [
     stock: 9,
     views: 0,
     featured: true,
-    image: '/src/assets/images/product_everyday_sneakers_1795957259533.jpg',
+    image: everydaySneakersImg,
     description:
       'Full-grain tumbled leather low-top sneakers with contrast heel tab.',
     variants: ['40', '41', '42', '43', '44'],
@@ -207,7 +205,7 @@ export const EXAMPLE_SHOWCASE_PRODUCTS: Product[] = [
     stock: 18,
     views: 0,
     featured: false,
-    image: '/src/assets/images/product_canvas_bag_1795957261396.jpg',
+    image: canvasBagImg,
     description:
       '16oz natural cotton canvas tote with reinforced black webbing straps.',
     variants: ['One Size'],

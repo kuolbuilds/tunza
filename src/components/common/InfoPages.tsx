@@ -67,8 +67,8 @@ const INFO_NAV: {
 
 const HELP_FAQS = [
   {
-    q: 'How do customers place orders on Tunza.shop?',
-    a: 'Customers browse your live catalog, pick variants (size, color, or edition), and tap "Inquire on WhatsApp". Tunza.shop opens WhatsApp with the exact product name, variant, and price pre-filled so you confirm payment and delivery directly—with zero platform commissions.',
+    q: 'How do customers place orders or inquiries on Tunza.store?',
+    a: 'Visitors browse your live storefront, pick options, and tap "Inquire on WhatsApp". Tunza.store opens WhatsApp with the exact item or service, option, and price pre-filled so you confirm directly—with zero platform commissions.',
   },
   {
     q: 'How do I customize my store link, colors, and layout?',
@@ -84,7 +84,7 @@ const HELP_FAQS = [
   },
 ];
 
-const SUPPORT_EMAIL = 'support@tunza.shop';
+const SUPPORT_EMAIL = 'support@tunza.store';
 
 export function InfoPages({
   activePage,
@@ -140,7 +140,7 @@ export function InfoPages({
       setSendError(
         err instanceof Error
           ? err.message
-          : 'Could not send message right now. Please email support@tunza.shop.'
+          : 'Could not send message right now. Please email support@tunza.store.'
       );
     } finally {
       setSending(false);
@@ -166,7 +166,7 @@ export function InfoPages({
               className="min-h-[44px] inline-flex items-center gap-1.5 px-3 text-xs font-medium text-[#737373] hover:text-[#111111] dark:hover:text-[#FAFAFA] transition-colors"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
-              <span>Back to Tunza.shop</span>
+              <span>Back to Tunza.store</span>
             </button>
             <button
               type="button"
@@ -262,15 +262,15 @@ export function InfoPages({
                         1. Platform Overview
                       </h2>
                       <p>
-                        Tunza.shop provides independent businesses with hosted online product catalogs, shareable store URLs, QR business cards, and direct WhatsApp inquiry links. Tunza.shop does not act as a payment processor, escrow agent, or shipping carrier between buyers and merchants.
+                        Tunza.store provides creators, freelancers, and independent businesses with hosted storefronts, shareable links, QR cards, and direct WhatsApp inquiry links. Tunza.store does not act as a payment processor, escrow agent, or shipping carrier between buyers and sellers.
                       </p>
                     </section>
                     <section className="space-y-2">
                       <h2 className="text-base font-semibold text-[#111111] dark:text-[#FAFAFA]">
-                        2. Merchant Accounts & Storefronts
+                        2. Accounts & Storefronts
                       </h2>
                       <p>
-                        Store owners are responsible for keeping inventory counts, pricing, product descriptions, and contact numbers accurate. Subdomain handles (such as <span className="font-mono text-xs">yourstore.tunza.shop</span>) must accurately represent your business and must not impersonate existing brands or public figures.
+                        Storefront owners are responsible for keeping listings, pricing, descriptions, and contact numbers accurate. Subdomain handles (such as <span className="font-mono text-xs">yourname.tunza.store</span>) must accurately represent your brand or business and must not impersonate existing brands or public figures.
                       </p>
                     </section>
                     <section className="space-y-2">
@@ -286,7 +286,7 @@ export function InfoPages({
                         4. Moderation, Suspensions & Appeals
                       </h2>
                       <p>
-                        To protect buyers and merchants, Tunza.shop may temporarily or indefinitely suspend accounts or storefronts that violate our Acceptable Use & Safety Policy. Timed suspensions lift automatically once their period ends, and owners may submit an appeal via the Support button on the suspension notice or at{' '}
+                        To protect buyers and creators, Tunza.store may temporarily or indefinitely suspend accounts or storefronts that violate our Acceptable Use & Safety Policy. Timed suspensions lift automatically once their period ends, and owners may submit an appeal via the Support button on the suspension notice or at{' '}
                         <span className="font-mono text-xs">{SUPPORT_EMAIL}</span>.
                       </p>
                     </section>
@@ -300,7 +300,7 @@ export function InfoPages({
                         1. Information We Collect
                       </h2>
                       <p>
-                        When you sign in with Google to create a Tunza.shop store, we store your name, verified email address, profile photo URL, and the storefront details you publish (business name, location, WhatsApp number, and product catalog).
+                        When you sign in to create a Tunza.store storefront, we store your name, verified email address, profile photo URL, and the storefront details you publish (name, location, WhatsApp number, and catalog).
                       </p>
                     </section>
                     <section className="space-y-2">
@@ -316,7 +316,7 @@ export function InfoPages({
                         3. Third-Party Services & Zero Ad Tracking
                       </h2>
                       <p>
-                        Tunza.shop uses Google Firebase Authentication and Cloud Firestore for secure sign-in and real-time inventory synchronization. We do not sell merchant or visitor data to advertisers or third-party data brokers.
+                        Tunza.store uses Google Firebase Authentication and Cloud Firestore for secure sign-in and real-time sync. We do not sell user or visitor data to advertisers or third-party data brokers.
                       </p>
                     </section>
                     <section className="space-y-2">
@@ -338,7 +338,7 @@ export function InfoPages({
                         1. Essential Session Storage Only
                       </h2>
                       <p>
-                        Tunza.shop uses strictly necessary browser storage (IndexedDB, cookies, and localStorage) required to keep your Google authentication session active and preserve in-progress store onboarding steps before you publish.
+                        Tunza.store uses strictly necessary browser storage (IndexedDB, cookies, and localStorage) required to keep your authentication session active and preserve in-progress onboarding steps before you publish.
                       </p>
                     </section>
                     <section className="space-y-2">
@@ -428,7 +428,7 @@ export function InfoPages({
                     <div className="border border-[#E5E5E5] dark:border-[#262626] rounded-2xl p-5 sm:p-6 space-y-4 bg-[#F5F5F7]/60 dark:bg-[#141416]">
                       <div>
                         <h2 className="text-base font-semibold">
-                          Contact Tunza.shop Support
+                          Contact Tunza.store Support
                         </h2>
                         <p className="text-xs text-[#737373] mt-0.5">
                           Need help setting up your store, reporting an issue, or appealing a suspension?

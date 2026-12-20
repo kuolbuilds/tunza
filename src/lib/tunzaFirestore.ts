@@ -1,4 +1,4 @@
-import { User } from 'firebase/auth';
+import { User, updateProfile } from 'firebase/auth';
 import {
   collection,
   deleteField,
@@ -32,10 +32,8 @@ import {
   StoreNotificationRecord,
   StoreProfile,
   StoreTemplateId,
-  VisitorPoint,
-  VisitorSeries,
 } from '../types/tunza';
-import { EMPTY_VISITOR_SERIES } from '../data/mockData';
+import { BOOTSTRAPPED_ADMIN_EMAIL } from '../data/mockData';
 import {
   checkSlugAvailability,
   normalizeCustomDomainHost,
@@ -123,6 +121,17 @@ function formatTimestampIso(val: unknown): string {
   return todayIsoDate();
 }
 
+function formatFullTimestampIso(val: unknown): string | undefined {
+  if (!val) return undefined;
+  if (val instanceof Timestamp) {
+    return val.toDate().toISOString();
+  }
+  if (typeof val === 'string' && val.trim()) {
+    return val.trim();
+  }
+  return undefined;
+}
+
 function mapDocToStore(data: Record<string, unknown>, id: string): StoreProfile {
   const templateRaw = String(data.template ?? 'minimal') as StoreTemplateId;
   const fontRaw = String(data.fontFamily ?? 'sans') as StoreFontFamily;
@@ -183,6 +192,7 @@ function mapDocToStore(data: Record<string, unknown>, id: string): StoreProfile 
     visitorsCount: Number(data.visitorsCount ?? 0),
     productsCount: Number(data.productsCount ?? 0),
     createdDate: String(data.createdDate ?? formatTimestampIso(data.createdAt)),
+    updatedAt: formatFullTimestampIso(data.updatedAt),
   };
 }
 
@@ -284,7 +294,25 @@ function mapDocToProduct(data: Record<string, unknown>, id: string): Product {
       ? data.variants.map((v) => String(v))
       : ['Standard'],
     createdAt: String(data.createdDate ?? formatTimestampIso(data.createdAt)),
+    createdAtIso: formatFullTimestampIso(data.createdAt),
+    updatedAt: formatFullTimestampIso(data.updatedAt),
   };
+}
+
+function resolveAuthProviderForUid(
+  uid: string,
+  fallback?: unknown
+): 'google' | 'password' {
+  const activeUser = auth.currentUser;
+  if (activeUser && activeUser.uid === uid) {
+    if (activeUser.providerData.some((p) => p.providerId === 'google.com')) {
+      return 'google';
+    }
+    if (activeUser.providerData.some((p) => p.providerId === 'password')) {
+      return 'password';
+    }
+  }
+  return fallback === 'password' ? 'password' : 'google';
 }
 
 function mapDocToAccount(data: Record<string, unknown>, uid: string): OwnerAccount {
@@ -294,7 +322,7 @@ function mapDocToAccount(data: Record<string, unknown>, uid: string): OwnerAccou
     name: String(data.name ?? ''),
     email: String(data.email ?? ''),
     photoUrl: String(data.photoUrl ?? ''),
-    provider: 'google',
+    provider: resolveAuthProviderForUid(uid, data.provider),
     hasStore: Boolean(data.hasStore),
     storeId: String(data.storeId ?? ''),
     storeName: String(data.storeName ?? ''),
@@ -308,76 +336,6 @@ function mapDocToAccount(data: Record<string, unknown>, uid: string): OwnerAccou
   };
 }
 
-function utcDayFromOffset(now: Date, daysAgo: number): Date {
-  return new Date(
-    Date.UTC(
-      now.getUTCFullYear(),
-      now.getUTCMonth(),
-      now.getUTCDate() - daysAgo
-    )
-  );
-}
-
-const SHORT_MONTHS = [
-  'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-  'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
-];
-const SHORT_DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-
-export function buildVisitorSeriesFromDailyStats(
-  stats: Array<{ date: string; visitors: number; views: number }>
-): VisitorSeries {
-  const byDate = new Map<string, { visitors: number; views: number }>();
-  for (const row of stats) {
-    byDate.set(row.date, {
-      visitors: Number(row.visitors || 0),
-      views: Number(row.views || 0),
-    });
-  }
-
-  const now = new Date();
-  const series7d: VisitorPoint[] = [];
-  for (let offset = 6; offset >= 0; offset--) {
-    const d = utcDayFromOffset(now, offset);
-    const iso = d.toISOString().slice(0, 10);
-    const val = byDate.get(iso) ?? { visitors: 0, views: 0 };
-    series7d.push({
-      label: offset === 0 ? 'Today' : SHORT_DAYS[d.getUTCDay()],
-      visitors: val.visitors,
-      views: val.views,
-    });
-  }
-
-  // 30-day aggregation across 5 balanced 6-day windows (days 29..0 inclusive)
-  const series30d: VisitorPoint[] = [0, 1, 2, 3, 4].map((bucketIdx) => {
-    let visitors = 0;
-    let views = 0;
-    const startDaysAgo = 29 - bucketIdx * 6;
-    const endDaysAgo = startDaysAgo - 5;
-    for (let i = 0; i < 6; i++) {
-      const d = utcDayFromOffset(now, startDaysAgo - i);
-      const iso = d.toISOString().slice(0, 10);
-      const val = byDate.get(iso);
-      if (val) {
-        visitors += val.visitors;
-        views += val.views;
-      }
-    }
-    const startDate = utcDayFromOffset(now, startDaysAgo);
-    const label =
-      bucketIdx === 4
-        ? 'Last 6d'
-        : `${SHORT_MONTHS[startDate.getUTCMonth()]} ${startDate.getUTCDate()}`;
-    void endDaysAgo;
-    return {
-      label,
-      visitors,
-      views,
-    };
-  });
-
-  return { series7d, series30d };
-}
 
 const ensureUserProfileInFlight = new Map<string, Promise<OwnerAccount>>();
 
@@ -400,10 +358,11 @@ export async function ensureUserProfile(
     const userPath = `users/${user.uid}`;
     const ref = doc(db, 'users', user.uid);
     try {
-      return await runTransaction(db, async (tx) => {
+      const account: OwnerAccount = await runTransaction<OwnerAccount>(db, async (tx) => {
         const snap = await tx.get(ref);
         const today = todayIsoDate();
         const trimmedPreferred = clampStr(preferredName || '', 100);
+        const cleanPhoto = clampStr(user.photoURL || '', 500);
 
         if (!snap.exists()) {
           const cleanName =
@@ -414,7 +373,6 @@ export async function ensureUserProfile(
             ) ||
             'Store Owner';
           const cleanEmail = clampStr(user.email || '', 160);
-          const cleanPhoto = clampStr(user.photoURL || '', 500);
 
           tx.set(ref, {
             uid: user.uid,
@@ -445,7 +403,7 @@ export async function ensureUserProfile(
             storeName: '',
             lowStockAlerts: true,
             weeklySummary: true,
-            status: 'Active',
+            status: 'Active' as const,
           };
         }
 
@@ -457,6 +415,9 @@ export async function ensureUserProfile(
         if (trimmedPreferred && existing.name !== trimmedPreferred) {
           patch.name = trimmedPreferred;
         }
+        if (cleanPhoto && existing.photoUrl !== cleanPhoto) {
+          patch.photoUrl = cleanPhoto;
+        }
         if (Object.keys(patch).length > 0) {
           patch.updatedAt = serverTimestamp();
           tx.update(ref, patch);
@@ -464,9 +425,46 @@ export async function ensureUserProfile(
         return {
           ...mapDocToAccount(existing, user.uid),
           ...(trimmedPreferred ? { name: trimmedPreferred } : {}),
+          ...(cleanPhoto ? { photoUrl: cleanPhoto } : {}),
           provider,
         };
       });
+
+      if (!account.hasStore || !account.storeId) {
+        try {
+          const ownedStoresSnap = await getDocs(
+            query(
+              collection(db, 'stores'),
+              where('ownerUid', '==', user.uid),
+              limit(1)
+            )
+          );
+          if (!ownedStoresSnap.empty) {
+            const storeDoc = ownedStoresSnap.docs[0];
+            const storeData = storeDoc.data();
+            const resolvedStoreName = clampStr(
+              String(storeData.name || account.storeName || 'My Store'),
+              80
+            );
+            await updateDoc(ref, {
+              hasStore: true,
+              storeId: storeDoc.id,
+              storeName: resolvedStoreName,
+              updatedAt: serverTimestamp(),
+            }).catch(() => {});
+            return {
+              ...account,
+              hasStore: true,
+              storeId: storeDoc.id,
+              storeName: resolvedStoreName,
+            };
+          }
+        } catch {
+          // Ignore store reconciliation fallback error
+        }
+      }
+
+      return account;
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, userPath);
     } finally {
@@ -622,39 +620,6 @@ export function subscribeToStoreProducts(
   );
 }
 
-export function subscribeToStoreDailyStats(
-  storeId: string,
-  ownerUid: string,
-  onData: (series: VisitorSeries) => void,
-  onError?: (err: Error) => void
-): Unsubscribe {
-  const q = query(
-    collection(db, 'stores', storeId, 'dailyStats'),
-    where('ownerUid', '==', ownerUid)
-  );
-  const path = `stores/${storeId}/dailyStats`;
-  return onSnapshot(
-    q,
-    (snap) => {
-      const rows = snap.docs.map((d) => {
-        const data = d.data();
-        return {
-          date: String(data.date ?? d.id),
-          visitors: Number(data.visitors ?? 0),
-          views: Number(data.views ?? 0),
-        };
-      });
-      onData(buildVisitorSeriesFromDailyStats(rows));
-    },
-    (err) => {
-      try {
-        handleFirestoreError(err, OperationType.LIST, path);
-      } catch (wrapped) {
-        onError?.(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
-      }
-    }
-  );
-}
 
 export function subscribeToStoreNotifications(
   storeId: string,
@@ -664,7 +629,8 @@ export function subscribeToStoreNotifications(
 ): Unsubscribe {
   const q = query(
     collection(db, 'stores', storeId, 'notifications'),
-    where('ownerUid', '==', ownerUid)
+    where('ownerUid', '==', ownerUid),
+    limit(50)
   );
   const path = `stores/${storeId}/notifications`;
   return onSnapshot(
@@ -765,6 +731,7 @@ export async function createStoreAtomic(
       : makeId('store');
   const logoText = clampStr(deriveLogoText(name), 4) || 'TS';
   const businessCategory = clampStr(input.businessCategory || 'General Retail', 80);
+  const rawCity = clampStr(input.location || '', 80);
   const location = clampStr(input.location || input.country || 'Kampala', 160);
   const whatsapp = clampStr(input.whatsapp, 32);
   const phone = clampStr(input.phone || whatsapp, 32);
@@ -802,6 +769,7 @@ export async function createStoreAtomic(
     description,
     whatsapp,
     country: clampStr(input.country || 'Uganda', 80),
+    ...(rawCity ? { city: rawCity } : {}),
     location,
     currency,
     published: true,
@@ -863,6 +831,7 @@ export async function createStoreAtomic(
     phone,
     email,
     country: input.country || 'Uganda',
+    city: rawCity,
     location,
     currency,
     published: true,
@@ -1313,7 +1282,10 @@ export async function addProductAtomic(
   if (!cleanName) throw new Error('Product name is required.');
   const cleanCategory = clampStr(input.category || 'General', 60) || 'General';
   const price = Math.max(1, Math.min(1000000000, Math.round(Number(input.price) || 1)));
-  const stock = 1;
+  const stock =
+    Number(input.stock) === 0
+      ? 0
+      : Math.max(1, Math.min(1000000, Math.round(Number(input.stock ?? 1) || 1)));
   const image = clampStr(input.image, 500000);
   const description = clampStr(input.description || `${cleanName} available now.`, 1200);
   const variants = sanitizeVariants(input.variants);
@@ -1321,33 +1293,10 @@ export async function addProductAtomic(
   const storeRef = doc(db, 'stores', storeId);
   const productRef = doc(db, 'stores', storeId, 'products', productId);
 
-  // Read authoritative server state first so stale productsCount is
-  // reconciled cleanly before running the atomic transaction.
-  let storeSnap: DocumentSnapshot;
-  try {
-    storeSnap = await getDocPreferServer(storeRef);
-  } catch (readErr) {
-    handleFirestoreError(readErr, OperationType.GET, `stores/${storeId}`);
-  }
-
-  if (!storeSnap.exists()) {
-    throw new Error('Store record could not be found. Please refresh and try again.');
-  }
-
-  const storeData = storeSnap.data();
-  if (String(storeData.status ?? 'Active') === 'Suspended') {
-    throw new Error('This store is currently suspended and cannot add new products.');
-  }
-
-  const rawCount = storeData.productsCount;
-  const hasValidIntCounter =
-    typeof rawCount === 'number' && Number.isInteger(rawCount) && rawCount >= 0;
-  const resolvedOwnerUid = String(storeData.ownerUid ?? '') || effectiveOwnerUid;
-
   const productPayload = {
     id: productId,
     storeId,
-    ownerUid: resolvedOwnerUid,
+    ownerUid: effectiveOwnerUid,
     storePublished: Boolean(storePublished),
     name: cleanName,
     category: cleanCategory,
@@ -1432,13 +1381,21 @@ export async function addProductAtomic(
   }
 
   if (createdViaFallback) {
-    const baseCount = hasValidIntCounter ? Number(rawCount) : currentProductsCount;
-    void updateDoc(storeRef, {
-      productsCount: baseCount + 1,
-      updatedAt: serverTimestamp(),
-    }).catch(() => {
-      // Non-critical store counter sync after product creation succeeded
-    });
+    void getDocPreferServer(storeRef)
+      .then((snap) => {
+        const rawCount = snap.exists() ? snap.data().productsCount : undefined;
+        const baseCount =
+          typeof rawCount === 'number' && Number.isInteger(rawCount) && rawCount >= 0
+            ? rawCount
+            : currentProductsCount;
+        return updateDoc(storeRef, {
+          productsCount: baseCount + 1,
+          updatedAt: serverTimestamp(),
+        });
+      })
+      .catch(() => {
+        // Non-critical store counter sync after product creation succeeded
+      });
   }
 }
 
@@ -1460,7 +1417,10 @@ export async function updateProductAtomic(
   if (!cleanName) throw new Error('Product name is required.');
   const cleanCategory = clampStr(input.category || 'General', 60) || 'General';
   const price = Math.max(1, Math.min(1000000000, Math.round(Number(input.price) || 1)));
-  const stock = 1;
+  const stock =
+    Number(input.stock) === 0
+      ? 0
+      : Math.max(1, Math.min(1000000, Math.round(Number(input.stock ?? 1) || 1)));
   const image = clampStr(input.image, 500000);
   const description = clampStr(input.description || `${cleanName} available now.`, 1200);
   const variants = sanitizeVariants(input.variants);
@@ -1524,19 +1484,33 @@ export async function deleteProductAtomic(
 
 export async function updateOwnerAccountPreferences(
   uid: string,
-  patch: Pick<OwnerAccount, 'name' | 'lowStockAlerts' | 'weeklySummary'>
+  patch: Pick<OwnerAccount, 'name' | 'lowStockAlerts' | 'weeklySummary'> & {
+    photoUrl?: string;
+  }
 ): Promise<void> {
   const path = `users/${uid}`;
   const cleanName = clampStr(patch.name, 100);
   if (!cleanName) throw new Error('Account name is required.');
+  const hasPhotoPatch = patch.photoUrl !== undefined;
+  const cleanPhotoUrl = hasPhotoPatch ? clampStr(patch.photoUrl, 500) : undefined;
 
   try {
     await updateDoc(doc(db, 'users', uid), {
       name: cleanName,
       lowStockAlerts: Boolean(patch.lowStockAlerts),
       weeklySummary: Boolean(patch.weeklySummary),
+      ...(hasPhotoPatch ? { photoUrl: cleanPhotoUrl } : {}),
       updatedAt: serverTimestamp(),
     });
+
+    if (auth.currentUser && auth.currentUser.uid === uid) {
+      await updateProfile(auth.currentUser, {
+        displayName: cleanName,
+        ...(hasPhotoPatch ? { photoURL: cleanPhotoUrl || null } : {}),
+      }).catch(() => {
+        // Non-critical Auth profile sync
+      });
+    }
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, path);
   }
@@ -1620,7 +1594,7 @@ export function subscribeToPublicStoreByHandle(
     .then((handleSnap) => {
       if (cancelled) return;
       if (!handleSnap.exists()) {
-        callbacks.onError('We could not find a Tunza.shop storefront at this address.');
+        callbacks.onError('We could not find a Tunza.store storefront at this address.');
         return;
       }
       const storeId = String(handleSnap.data().storeId ?? '');
@@ -1701,7 +1675,7 @@ export function subscribeToPublicStoreByCustomDomain(
     .then((domainSnap) => {
       if (cancelled) return;
       if (!domainSnap.exists() || domainSnap.data().verified !== true) {
-        callbacks.onError('We could not find a verified Tunza.shop storefront at this domain.');
+        callbacks.onError('We could not find a verified Tunza.store storefront at this domain.');
         return;
       }
       const storeId = String(domainSnap.data().storeId ?? '');
@@ -1768,6 +1742,21 @@ export function subscribeToPublicStoreByCustomDomain(
 // Analytics tracking is handled via src/lib/analytics.ts -> Cloud Function trackStoreAnalytics.
 
 // --- Admin Subscriptions & Moderation ---
+
+export async function checkCurrentUserAdminAccess(user: User): Promise<boolean> {
+  if (!user.emailVerified) {
+    return false;
+  }
+  if ((user.email || '').trim().toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()) {
+    return true;
+  }
+  try {
+    const adminSnap = await getDoc(doc(db, 'admins', user.uid));
+    return adminSnap.exists();
+  } catch {
+    return false;
+  }
+}
 
 export function subscribeToAdminOverview(
   callbacks: {
@@ -2161,7 +2150,7 @@ export async function updateAdminReport(
               privData?.email ||
                 storeData.email ||
                 report.reporterEmail ||
-                'admin@tunza.shop'
+                'admin@tunza.store'
             ),
             160
           ),

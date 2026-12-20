@@ -15,12 +15,10 @@ import {
   StoreNotificationRecord,
   StoreProfile,
   StoreTemplateId,
-  VisitorSeries,
 } from './types/tunza';
 import {
   EMPTY_ACCOUNT,
   EMPTY_STORE_PROFILE,
-  EMPTY_VISITOR_SERIES,
 } from './data/mockData';
 import { auth } from './lib/firebase';
 import {
@@ -32,7 +30,6 @@ import {
   subscribeToOwnerStore,
   subscribeToPublicStoreByCustomDomain,
   subscribeToPublicStoreByHandle,
-  subscribeToStoreDailyStats,
   subscribeToStoreNotifications,
   subscribeToStoreProducts,
   subscribeToUserProfile,
@@ -61,11 +58,11 @@ import { InfoPages } from './components/common/InfoPages';
 import { NotFoundPage } from './components/common/NotFoundPage';
 
 const INFO_PAGE_TITLES: Record<InfoPageId, string> = {
-  terms: 'Terms of Service — Tunza.shop',
-  privacy: 'Privacy Policy — Tunza.shop',
-  cookies: 'Cookie & Storage Policy — Tunza.shop',
-  'acceptable-use': 'Acceptable Use & Safety — Tunza.shop',
-  help: 'Help & Support — Tunza.shop',
+  terms: 'Terms of Service — Tunza.store',
+  privacy: 'Privacy Policy — Tunza.store',
+  cookies: 'Cookie & Storage Policy — Tunza.store',
+  'acceptable-use': 'Acceptable Use & Safety — Tunza.store',
+  help: 'Help & Support — Tunza.store',
 };
 
 function resolveRouteFromLocation(
@@ -117,29 +114,6 @@ function resolveRouteFromLocation(
     }
 
     const pageParam = params.get('page')?.toLowerCase();
-    if (
-      pathname === '/pricing' ||
-      pathname === '/plans' ||
-      pathname === '/paywall' ||
-      pathname === '/upgrade' ||
-      pathname === '/checkout' ||
-      pathname === '/checkout/success' ||
-      pageParam === 'pricing' ||
-      pageParam === 'paywall' ||
-      pageParam === 'checkout' ||
-      Boolean(
-        params.get('billing_tx_ref') ||
-          params.get('tx_ref') ||
-          params.get('transaction_id')
-      )
-    ) {
-      return {
-        mode: 'marketing',
-        authMode: 'signup',
-        infoPage: 'terms',
-        attemptedPath: '/',
-      };
-    }
     if (pathname === '/terms' || pageParam === 'terms') {
       return {
         mode: 'info',
@@ -189,6 +163,34 @@ function resolveRouteFromLocation(
         attemptedPath: rawPath,
       };
     }
+    if (
+      pathname === '/' ||
+      pathname === '/index.html' ||
+      pathname === '/home'
+    ) {
+      return {
+        mode: 'marketing',
+        authMode: 'signup',
+        infoPage: 'terms',
+        attemptedPath: '/',
+      };
+    }
+    if (
+      pathname === '/dashboard' ||
+      pathname === '/owner' ||
+      pathname === '/my-store' ||
+      pathname === '/products' ||
+      pathname === '/settings' ||
+      pathname === '/onboarding' ||
+      pathname === '/auth'
+    ) {
+      return {
+        mode: 'auth',
+        authMode: 'login',
+        infoPage: 'terms',
+        attemptedPath: rawPath,
+      };
+    }
     if (pathname === '/404' || pathname !== '/') {
       return {
         mode: 'not-found',
@@ -234,7 +236,6 @@ export default function App() {
   const [store, setStore] = useState<StoreProfile>(EMPTY_STORE_PROFILE);
   const [account, setAccount] = useState<OwnerAccount>(EMPTY_ACCOUNT);
   const [products, setProducts] = useState<Product[]>([]);
-  const [visitorSeries, setVisitorSeries] = useState<VisitorSeries>(EMPTY_VISITOR_SERIES);
   const [notifications, setNotifications] = useState<StoreNotificationRecord[]>([]);
 
   const [experience, setExperience] = useState<ExperienceMode>(initialRoute.mode);
@@ -273,30 +274,13 @@ export default function App() {
     return () => window.removeEventListener('popstate', handlePopState);
   }, []);
 
-  // Clean removed pricing/checkout paths in address bar to '/'
+  // Normalize entry home aliases (/index.html, /home) to '/'
   useEffect(() => {
     if (typeof window === 'undefined' || isDirectPublicStorefront) return;
-    const params = new URLSearchParams(window.location.search);
     const rawPath = window.location.pathname || '/';
     const pathname =
       rawPath.length > 1 ? rawPath.replace(/\/+$/, '').toLowerCase() : '/';
-    const pageParam = params.get('page')?.toLowerCase();
-    const isRemovedBillingRoute =
-      pathname === '/pricing' ||
-      pathname === '/plans' ||
-      pathname === '/paywall' ||
-      pathname === '/upgrade' ||
-      pathname === '/checkout' ||
-      pathname === '/checkout/success' ||
-      pageParam === 'pricing' ||
-      pageParam === 'paywall' ||
-      pageParam === 'checkout' ||
-      Boolean(
-        params.get('billing_tx_ref') ||
-          params.get('tx_ref') ||
-          params.get('transaction_id')
-      );
-    if (isRemovedBillingRoute) {
+    if (pathname === '/index.html' || pathname === '/home') {
       window.history.replaceState({}, '', '/');
     }
   }, [isDirectPublicStorefront]);
@@ -317,7 +301,6 @@ export default function App() {
       setAccount(EMPTY_ACCOUNT);
       setStore(EMPTY_STORE_PROFILE);
       setProducts([]);
-      setVisitorSeries(EMPTY_VISITOR_SERIES);
       setNotifications([]);
       setOwnerLoaded(false);
       return;
@@ -325,7 +308,6 @@ export default function App() {
 
     setStore(EMPTY_STORE_PROFILE);
     setProducts([]);
-    setVisitorSeries(EMPTY_VISITOR_SERIES);
     setNotifications([]);
     setOwnerLoaded(false);
 
@@ -381,7 +363,7 @@ export default function App() {
     }
   }, [isDirectPublicStorefront, firebaseUser, store]);
 
-  // Subscribe to owner products, daily stats, and notifications once store exists
+  // Subscribe to owner products and notifications once store exists
   useEffect(() => {
     if (
       isDirectPublicStorefront ||
@@ -391,25 +373,18 @@ export default function App() {
     ) {
       if (!isDirectPublicStorefront) {
         setProducts([]);
-        setVisitorSeries(EMPTY_VISITOR_SERIES);
         setNotifications([]);
       }
       return;
     }
 
     setProducts([]);
-    setVisitorSeries(EMPTY_VISITOR_SERIES);
     setNotifications([]);
 
     const unsubProducts = subscribeToStoreProducts(
       store.id,
       { ownerUid: firebaseUser.uid },
       setProducts
-    );
-    const unsubStats = subscribeToStoreDailyStats(
-      store.id,
-      firebaseUser.uid,
-      setVisitorSeries
     );
     const unsubNotifs = subscribeToStoreNotifications(
       store.id,
@@ -419,7 +394,6 @@ export default function App() {
 
     return () => {
       unsubProducts();
-      unsubStats();
       unsubNotifs();
     };
   }, [isDirectPublicStorefront, firebaseUser, store.id, store.ownerUid]);
@@ -446,6 +420,12 @@ export default function App() {
     if (ownerLoaded) {
       if (store.id && experience === 'auth') {
         setExperience('owner');
+        if (
+          typeof window !== 'undefined' &&
+          window.location.pathname !== '/dashboard'
+        ) {
+          window.history.replaceState({}, '', '/dashboard');
+        }
       } else if (!store.id && experience === 'owner') {
         setExperience('auth');
       }
@@ -516,21 +496,27 @@ export default function App() {
   ]);
 
   useEffect(() => {
+    const defaultDesc =
+      'Minimalist storefronts for creators, freelancers, digital products, and independent businesses.';
+    const metaDesc = document.querySelector('meta[name="description"]');
+
     if (experience === 'storefront' && !publicError && store.name) {
-      document.title = store.seoTitle || `${store.name} — Tunza.shop`;
-      const metaDesc = document.querySelector('meta[name="description"]');
-      if (metaDesc && (store.seoDescription || store.description)) {
+      document.title = store.seoTitle || `${store.name} — Tunza.store`;
+      if (metaDesc) {
         metaDesc.setAttribute(
           'content',
-          store.seoDescription || store.description
+          store.seoDescription || store.description || defaultDesc
         );
       }
     } else if (experience === 'info') {
       document.title = INFO_PAGE_TITLES[activeInfoPage];
+      if (metaDesc) metaDesc.setAttribute('content', defaultDesc);
     } else if (experience === 'not-found') {
-      document.title = 'Page Not Found (404) — Tunza.shop';
+      document.title = 'Page Not Found (404) — Tunza.store';
+      if (metaDesc) metaDesc.setAttribute('content', defaultDesc);
     } else {
-      document.title = 'Tunza.shop — Minimalist Online Storefronts';
+      document.title = 'Tunza.store — Storefronts for Creators, Freelancers & Businesses';
+      if (metaDesc) metaDesc.setAttribute('content', defaultDesc);
     }
   }, [
     activeInfoPage,
@@ -591,6 +577,7 @@ export default function App() {
       name: next.name,
       lowStockAlerts: next.lowStockAlerts,
       weeklySummary: next.weeklySummary,
+      ...(next.photoUrl !== undefined ? { photoUrl: next.photoUrl } : {}),
     });
   };
 
@@ -662,22 +649,36 @@ export default function App() {
     setStorefrontTemplate(newStore.template);
     setAccount(newAccount);
     setExperience('owner');
+    if (
+      typeof window !== 'undefined' &&
+      !isDirectPublicStorefront &&
+      window.location.pathname !== '/dashboard'
+    ) {
+      window.history.replaceState({}, '', '/dashboard');
+    }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleOpenAuth = (mode: 'login' | 'signup') => {
     setAuthMode(mode);
-    const targetPath = mode === 'login' ? '/login' : '/signup';
-    if (
-      typeof window !== 'undefined' &&
-      !extractStoreHandleFromLocation() &&
-      (window.location.pathname !== targetPath || window.location.search)
-    ) {
-      window.history.pushState({}, '', targetPath);
-    }
     if (firebaseUser && store.id) {
+      if (
+        typeof window !== 'undefined' &&
+        !isDirectPublicStorefront &&
+        window.location.pathname !== '/dashboard'
+      ) {
+        window.history.pushState({}, '', '/dashboard');
+      }
       setExperience('owner');
     } else {
+      const targetPath = mode === 'login' ? '/login' : '/signup';
+      if (
+        typeof window !== 'undefined' &&
+        !extractStoreHandleFromLocation() &&
+        (window.location.pathname !== targetPath || window.location.search)
+      ) {
+        window.history.pushState({}, '', targetPath);
+      }
       setExperience('auth');
     }
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -693,7 +694,6 @@ export default function App() {
     setStore(EMPTY_STORE_PROFILE);
     setAccount(EMPTY_ACCOUNT);
     setProducts([]);
-    setVisitorSeries(EMPTY_VISITOR_SERIES);
     setNotifications([]);
     navigateHome();
   };
@@ -702,7 +702,7 @@ export default function App() {
     return (
       <div className="min-h-screen flex items-center justify-center gap-2 bg-white dark:bg-[#0A0A0A] text-sm text-[#737373]">
         <Loader2 className="w-4 h-4 animate-spin" />
-        <span>Loading Tunza.shop...</span>
+        <span>Loading Tunza.store...</span>
       </div>
     );
   }
@@ -841,17 +841,36 @@ export default function App() {
               exit={{ opacity: 0 }}
               transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
             >
-              <AuthScreen
-                initialMode={authMode}
-                currentUser={firebaseUser}
-                currentAccount={firebaseUser ? account : null}
-                onBack={navigateHome}
-                onCreateStore={handleCreateStore}
-                onLoginAdmin={() => {
-                  setExperience('admin');
-                  window.scrollTo({ top: 0, behavior: 'smooth' });
-                }}
-              />
+              {firebaseUser && !ownerLoaded ? (
+                <div className="min-h-screen flex items-center justify-center gap-2.5 bg-white dark:bg-[#0A0A0A] text-sm text-[#737373]">
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Opening your store...</span>
+                </div>
+              ) : (
+                <AuthScreen
+                  initialMode={authMode}
+                  currentUser={firebaseUser}
+                  currentAccount={
+                    firebaseUser && account.uid === firebaseUser.uid
+                      ? account
+                      : null
+                  }
+                  ownerLoaded={ownerLoaded}
+                  hasExistingStore={Boolean(store.id)}
+                  onBack={navigateHome}
+                  onCreateStore={handleCreateStore}
+                  onLoginAdmin={() => {
+                    if (
+                      typeof window !== 'undefined' &&
+                      window.location.pathname !== '/admin'
+                    ) {
+                      window.history.pushState({}, '', '/admin');
+                    }
+                    setExperience('admin');
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                />
+              )}
             </motion.div>
           )}
 
@@ -875,6 +894,19 @@ export default function App() {
                       ? directCustomDomain
                       : `/?store=${directStoreHandle || ''}`
                   }
+                  codeLabel={
+                    publicError.toLowerCase().includes('draft') ||
+                    publicError.toLowerCase().includes('private')
+                      ? 'OFFLINE'
+                      : '404'
+                  }
+                  title={
+                    publicError.toLowerCase().includes('draft') ||
+                    publicError.toLowerCase().includes('private')
+                      ? 'This store is currently inactive.'
+                      : undefined
+                  }
+                  message={publicError}
                   onGoHome={navigateHome}
                   onOpenAuth={handleOpenAuth}
                   onOpenInfo={openInfoPage}
@@ -887,6 +919,20 @@ export default function App() {
                   onProductView={handleProductView}
                 />
               )}
+            </motion.div>
+          )}
+
+          {experience === 'owner' && firebaseUser && (!ownerLoaded || !store.id) && (
+            <motion.div
+              key="owner-loading"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.18 }}
+              className="min-h-screen flex items-center justify-center gap-2.5 bg-white dark:bg-[#0A0A0A] text-sm text-[#737373]"
+            >
+              <Loader2 className="w-4 h-4 animate-spin" />
+              <span>Loading your store...</span>
             </motion.div>
           )}
 
@@ -907,7 +953,6 @@ export default function App() {
                 account={account}
                 products={products}
                 visitorsCount={store.visitorsCount ?? 0}
-                visitorSeries={visitorSeries}
                 notifications={notifications}
                 onUpdateStore={handleUpdateStore}
                 onUpdateAccount={handleUpdateAccount}

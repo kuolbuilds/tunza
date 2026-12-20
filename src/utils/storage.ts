@@ -1,6 +1,6 @@
 import { OnboardingDraft } from '../types/tunza';
 
-const DRAFT_STORAGE_KEY = 'tunza_mvp_onboarding_draft_v3';
+const DRAFT_STORAGE_KEY = 'tunza_mvp_onboarding_draft_v4';
 
 const RESERVED_HANDLES = new Set([
   'admin',
@@ -85,9 +85,11 @@ export function validateCustomDomainHost(raw: string): {
   }
   const tld = normalized.split('.').pop() ?? '';
   if (!/^[a-z]{2,24}$/.test(tld)) {
-    return { valid: false, normalized, reason: 'Domain must end with a valid top-level domain (e.g. .com, .shop).' };
+    return { valid: false, normalized, reason: 'Domain must end with a valid top-level domain (e.g. .com, .store).' };
   }
   if (
+    normalized === 'tunza.store' ||
+    normalized.endsWith('.tunza.store') ||
     normalized === 'tunza.shop' ||
     normalized.endsWith('.tunza.shop') ||
     normalized === 'localhost' ||
@@ -96,7 +98,7 @@ export function validateCustomDomainHost(raw: string): {
     return {
       valid: false,
       normalized,
-      reason: 'Use your own domain instead of a tunza.shop or localhost address.',
+      reason: 'Use your own domain instead of a tunza.store or localhost address.',
     };
   }
   return { valid: true, normalized };
@@ -120,10 +122,20 @@ export function createDomainVerificationToken(): string {
 export function extractCustomDomainFromLocation(): string | null {
   if (typeof window === 'undefined') return null;
   const host = window.location.hostname.toLowerCase();
+  const port = window.location.port;
   if (
     !host ||
+    port !== '' ||
     host === 'localhost' ||
     host === '127.0.0.1' ||
+    host === '0.0.0.0' ||
+    host === '[::1]' ||
+    /^\d{1,3}(?:\.\d{1,3}){3}$/.test(host) ||
+    host.includes(':') ||
+    host === 'tunza.store' ||
+    host === 'www.tunza.store' ||
+    host === 'app.tunza.store' ||
+    host.endsWith('.tunza.store') ||
     host === 'tunza.shop' ||
     host === 'www.tunza.shop' ||
     host === 'app.tunza.shop' ||
@@ -132,7 +144,19 @@ export function extractCustomDomainFromLocation(): string | null {
     host.endsWith('.web.app') ||
     host.endsWith('.firebaseapp.com') ||
     host.endsWith('.cloudfunctions.net') ||
-    host.endsWith('.aistudio.google.com')
+    host.endsWith('.appspot.com') ||
+    host.endsWith('.aistudio.google.com') ||
+    host.endsWith('.googleusercontent.com') ||
+    host.endsWith('.usercontent.goog') ||
+    host.endsWith('.google.com') ||
+    host.endsWith('.vercel.app') ||
+    host.endsWith('.netlify.app') ||
+    host.endsWith('.pages.dev') ||
+    host.endsWith('.github.io') ||
+    host.endsWith('.stackblitz.io') ||
+    host.endsWith('.webcontainer.io') ||
+    host.endsWith('.replit.dev') ||
+    host.endsWith('.repl.co')
   ) {
     return null;
   }
@@ -147,6 +171,12 @@ export function extractStoreHandleFromLocation(): string | null {
   if (queryStore) return slugifyStoreName(queryStore);
 
   const host = window.location.hostname.toLowerCase();
+  if (host.endsWith('.tunza.store')) {
+    const sub = host.slice(0, -'.tunza.store'.length);
+    if (sub && !sub.includes('.') && sub !== 'www' && sub !== 'app') {
+      return slugifyStoreName(sub);
+    }
+  }
   if (host.endsWith('.tunza.shop')) {
     const sub = host.slice(0, -'.tunza.shop'.length);
     if (sub && !sub.includes('.') && sub !== 'www' && sub !== 'app') {
@@ -158,16 +188,21 @@ export function extractStoreHandleFromLocation(): string | null {
 
 export function getStoreDisplayPath(handle: string): string {
   const safe = slugifyStoreName(handle) || 'your-store';
-  return `${safe}.tunza.shop`;
+  return `${safe}.tunza.store`;
 }
 
 export function getStorePublicUrl(handle: string): string {
   const safe = slugifyStoreName(handle) || 'your-store';
-  if (typeof window === 'undefined') return `https://${safe}.tunza.shop`;
+  if (typeof window === 'undefined') return `https://${safe}.tunza.store`;
 
   const host = window.location.hostname.toLowerCase();
-  if (host === 'tunza.shop' || host.endsWith('.tunza.shop')) {
-    return `https://${safe}.tunza.shop`;
+  if (
+    host === 'tunza.store' ||
+    host.endsWith('.tunza.store') ||
+    host === 'tunza.shop' ||
+    host.endsWith('.tunza.shop')
+  ) {
+    return `https://${safe}.tunza.store`;
   }
   return `${window.location.origin}/?store=${encodeURIComponent(safe)}`;
 }

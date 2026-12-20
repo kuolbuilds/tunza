@@ -38,7 +38,7 @@ interface SuspendedScreenProps {
   onOpenHelp?: (page?: InfoPageId) => void;
 }
 
-const SUPPORT_EMAIL = 'support@tunza.shop';
+const SUPPORT_EMAIL = 'support@tunza.store';
 
 export function SuspendedScreen({
   kind,
@@ -92,10 +92,10 @@ export function SuspendedScreen({
         : `${storeName ? `${storeName} is` : 'This store is'} suspended by platform administration.`;
 
   const mailtoSubject = encodeURIComponent(
-    `Tunza.shop Suspension Support${storeName ? ` — ${storeName}` : ''}`
+    `Tunza.store Suspension Support${storeName ? ` — ${storeName}` : ''}`
   );
   const mailtoBody = encodeURIComponent(
-    `Hello Tunza.shop Support,\n\nI would like assistance regarding a ${
+    `Hello Tunza.store Support,\n\nI would like assistance regarding a ${
       kind === 'account' ? 'suspended account' : 'suspended store'
     }${storeName ? ` (${storeName})` : ''}.\n${
       currentUser?.email ? `Account email: ${currentUser.email}\n` : ''
@@ -137,7 +137,7 @@ export function SuspendedScreen({
       setSupportError(
         err instanceof Error
           ? err.message
-          : 'Could not send support request right now. Please email support@tunza.shop.'
+          : 'Could not send support request right now. Please email support@tunza.store.'
       );
     } finally {
       setSendingSupport(false);
@@ -149,7 +149,7 @@ export function SuspendedScreen({
       <header className="max-w-3xl w-full mx-auto flex items-center justify-between gap-4">
         <div className="inline-flex items-center gap-2 text-sm font-semibold tracking-[-0.02em] text-[#111111]">
           <Store className="w-4 h-4 text-[#111111] stroke-[2]" />
-          <span>Tunza.shop</span>
+          <span>Tunza.store</span>
         </div>
 
         <div className="flex items-center gap-3">
@@ -269,7 +269,7 @@ export function SuspendedScreen({
               className="min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2.5 text-xs font-medium bg-[#111111] text-white rounded-full hover:opacity-85 transition-opacity"
             >
               <Store className="w-3.5 h-3.5 text-white" />
-              <span>Visit Tunza.shop</span>
+              <span>Visit Tunza.store</span>
             </button>
           )}
         </div>
@@ -287,7 +287,7 @@ export function SuspendedScreen({
                 <div className="flex items-start justify-between gap-3">
                   <div>
                     <h2 className="text-sm font-semibold text-[#111111]">
-                      Tunza.shop Support & Appeal
+                      Tunza.store Support & Appeal
                     </h2>
                     <p className="text-xs text-[#525252] mt-0.5">
                       Reach our moderation and support team for help or to request a review.
@@ -391,7 +391,7 @@ export function SuspendedScreen({
       </motion.main>
 
       <footer className="max-w-3xl w-full mx-auto flex flex-wrap items-center justify-between gap-3 text-xs text-[#525252]">
-        <span>Tunza.shop platform moderation</span>
+        <span>Tunza.store platform moderation</span>
         {onOpenHelp && (
           <div className="flex items-center gap-4">
             <button

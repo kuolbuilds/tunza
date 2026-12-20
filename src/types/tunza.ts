@@ -1,25 +1,11 @@
 export type ExperienceMode =
   | 'marketing'
-  | 'pricing'
-  | 'paywall'
-  | 'checkout'
   | 'auth'
   | 'storefront'
   | 'owner'
   | 'admin'
   | 'info'
   | 'not-found';
-
-export type PaywallReason =
-  | 'general'
-  | 'product-limit'
-  | 'promos'
-  | 'categories'
-  | 'branding'
-  | 'domain'
-  | 'analytics'
-  | 'staff'
-  | 'expired';
 
 export type InfoPageId =
   | 'terms'
@@ -34,16 +20,6 @@ export type StoreFontFamily = 'sans' | 'serif' | 'mono';
 
 export type ProductCategory = string;
 
-export interface VisitorPoint {
-  label: string;
-  visitors: number;
-  views: number;
-}
-
-export interface VisitorSeries {
-  series7d: VisitorPoint[];
-  series30d: VisitorPoint[];
-}
 
 export interface Product {
   id: string;
@@ -62,6 +38,8 @@ export interface Product {
   description: string;
   variants: string[];
   createdAt: string;
+  createdAtIso?: string;
+  updatedAt?: string;
 }
 
 export interface StoreProfile {
@@ -109,8 +87,8 @@ export interface StoreProfile {
   fontFamily?: StoreFontFamily;
   visitorsCount?: number;
   productsCount?: number;
-  visitorSeries?: VisitorSeries;
   createdDate?: string;
+  updatedAt?: string;
 }
 
 export interface OwnerAccount {
@@ -132,8 +110,15 @@ export interface OwnerAccount {
   suspendedAt?: string;
 }
 
+export type OnboardingProfileType =
+  | 'creator'
+  | 'service'
+  | 'digital'
+  | 'business';
+
 export interface OnboardingDraft {
-  step: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
+  step: 1 | 2 | 3 | 4 | 5 | 6;
+  profileType: OnboardingProfileType | '';
   ownerName: string;
   email: string;
   shopName: string;
